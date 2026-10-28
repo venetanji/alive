@@ -139,7 +139,8 @@ def run():
     assert pre_focus['name'] == settled['name'] == before['name']
     assert all(len(row['current_rect']) == 4 for row in (pre_focus, before, queued, settled))
     assert before['showing'] and before['visible']
-    assert before['accessible_hit_path'][-1]['name'] == before['name']
+    hit = before['planned_accessible_hit']
+    assert hit['status'] == 'complete' and hit['path'][-1]['name'] == before['name']
     assert before['rect'] == queued['rect'] and before['point'] == queued['point']
     assert any(window['title'] == alive.MAIN and window['pid'] == [alive.ui.pid]
                for window in before['windows'])

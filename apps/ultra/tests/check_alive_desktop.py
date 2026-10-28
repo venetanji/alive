@@ -24,6 +24,7 @@ import check_canvas_desktop as ui
 import check_documents_desktop as windows
 from gi.repository import Atspi, GLib
 from alive_workspace_navigation import install as install_workspace_navigation
+from chooser_observation import find_web_ancestor, planned_hit_path
 
 prepare_workspace_control = install_workspace_navigation(
     ui, windows, select_device=lambda name: select_device_click(name),
@@ -279,18 +280,19 @@ def native_window_record(window):
     return row
 
 
-def observe_replace_input(phase, name, rect):
+def observe_replace_input(phase, name, rect, control):
     """Observe the original input batch; never retry, refocus or move its target."""
     started = time.monotonic()
     row = {'action': 'chooser input ' + phase, 'monotonic': started, 'name': name,
            'scope': windows.scope}
     if phase == 'queued':
         row.update(motions=1, presses=1, releases=1)
+    if phase == 'before':
+        row['planned_accessible_hit'] = {'status': 'unknown', 'reason': 'observation_unavailable', 'path': []}
     if rect is not None:
         row.update(rect=[rect.x, rect.y, rect.width, rect.height],
                    point=[rect.x + rect.width // 2, rect.y + rect.height // 2])
     try:
-        control = ui.find(name)
         current = Atspi.Component.get_extents(control, Atspi.CoordType.SCREEN)
         row['current_rect'] = [current.x, current.y, current.width, current.height]
         states = control.get_state_set()
@@ -301,16 +303,14 @@ def observe_replace_input(phase, name, rect):
                 row['x_errors'] = errors
                 row['hit_path'] = native_hit_path(*row['point'])
             row['windows'] = [native_window_record(window) for window in row['hit_path']]
-            frame = next(f for f in windows.app_frames() if f.get_name().removeprefix('* ') == MAIN)
-            node = next(item for item in ui.walk(frame) if item.get_role_name() == 'document web')
-            path = []
-            for _ in range(32):
-                path.append({'name': node.get_name()[:256], 'role': node.get_role_name()})
-                child = Atspi.Component.get_accessible_at_point(node, *row['point'], Atspi.CoordType.SCREEN)
-                if child is None or child == node:
-                    break
-                node = child
-            row['accessible_hit_path'] = path
+            web, ancestry = find_web_ancestor(control)
+            row['web_ancestor'] = ancestry
+            if web is None:
+                row['planned_accessible_hit'] = {'status': 'unknown', 'reason': 'web_ancestor_unavailable', 'path': []}
+            else:
+                row['planned_accessible_hit'] = planned_hit_path(
+                    web, lambda node: Atspi.Component.get_accessible_at_point(
+                        node, *row['point'], Atspi.CoordType.SCREEN))
     except Exception as error:
         row['observation_error'] = repr(error)
     row['observation_seconds'] = time.monotonic() - started
@@ -341,7 +341,7 @@ def isolate_editor_observation(observe):
 
 
 @isolate_editor_observation
-def observe_editor_input(phase, name, rect):
+def observe_editor_input(phase, name, rect, control):
     """Buffer one original activation's receipts without changing its input."""
     global editor_observation
     if phase == 'before':
