@@ -370,6 +370,7 @@ class AliveSession {
    const auto endpoint=mix(doc,signal);sum[0]+=endpoint[0];sum[1]+=endpoint[1];
   }
   if(master_ramp_){const unsigned step=65-master_ramp_;master_.current_gain=master_from_+(master_.target_gain-master_from_)*double(step)/64.;--master_ramp_;}
+  else master_.current_gain=master_.target_gain;
   sum[0]*=master_.current_gain;sum[1]*=master_.current_gain;
   if(std::isfinite(sum[0])){
    if(std::abs(sum[0])>1.)master_.clip_mask|=1;

@@ -88,6 +88,13 @@ int main() {
   assert(reset(1,70)==ALIVE_MASTER_OK);assert(ultra_external_render(1,left,right));
   assert(snapshot(&score,&master)==ALIVE_MASTER_OK && master.applied_serial==70 && master.clip_mask==0);
   ultra_audio_stop();assert(alive_session_reset());
+  assert(alive_session_configure(&config));assert(set(1,0.7,100)==ALIVE_MASTER_OK);
+  assert(ultra_external_start());assert(alive_session_start());assert(set(1,0.1,101)==ALIVE_MASTER_OK);
+  assert(ultra_external_render(64,left,right));assert(snapshot(&score,&master)==ALIVE_MASTER_OK);
+  assert(master.current_gain==0.7+(0.1-0.7));assert(left[63]==float(.25*(0.7+(0.1-0.7))));assert(ultra_external_render(1,left,right));
+  assert(snapshot(&score,&master)==ALIVE_MASTER_OK && master.current_gain==0.1);
+  assert(left[0]==float(.25*0.1));
+  ultra_audio_stop();assert(alive_session_reset());
   uint64_t partition_serial=10000;
   for(unsigned partition:{1u,31u,32u,63u,64u,65u,127u,128u,256u,512u}){
     assert(alive_session_configure(&config));assert(set(1,0.5,++partition_serial)==ALIVE_MASTER_OK);
@@ -96,6 +103,13 @@ int main() {
     for(unsigned at=0;at<64;){const unsigned n=std::min(partition,64-at);assert(ultra_external_render(n,left,right));
       for(unsigned i=0;i<n;++i){const float expected=float(.25*(.5+.5*double(at+i+1)/64));assert(left[i]==expected&&right[i]==expected);}at+=n;
     }
+    ultra_audio_stop();assert(alive_session_reset());
+    assert(alive_session_configure(&config));assert(set(1,0.7,++partition_serial)==ALIVE_MASTER_OK);
+    assert(ultra_external_start());assert(alive_session_start());assert(set(1,0.1,++partition_serial)==ALIVE_MASTER_OK);
+    for(unsigned at=0;at<64;){const unsigned n=std::min(partition,64-at);assert(ultra_external_render(n,left,right));at+=n;}
+    assert(snapshot(&score,&master)==ALIVE_MASTER_OK);const double last=0.7+(0.1-0.7);assert(master.current_gain==last);
+    assert(set(1,0.7,++partition_serial)==ALIVE_MASTER_OK);assert(ultra_external_render(1,left,right));
+    assert(snapshot(&score,&master)==ALIVE_MASTER_OK && master.current_gain==last+(0.7-last)/64.);
     ultra_audio_stop();assert(alive_session_reset());
   }
   assert(ultra_canvas_close_document(0));
