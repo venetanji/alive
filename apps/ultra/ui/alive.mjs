@@ -98,7 +98,7 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
     try{snapshot=await current();}catch{}
     if(snapshot){applySnapshot(snapshot);if(result){trackKey=musicKey=parameterKey='';selectedNote=null;}render();}
     if(failed)throw failure;
-    if(result)notice(action.startsWith('save')?'Session saved.':'Session ready.');
+    if(result)notice(action.startsWith('save')?(result.notice?.includes('Saved in Alive session v5 format')?result.notice:'Session saved.'):'Session ready.');
   });}
   function transport(action){
     const intent={generation:generation(),preparationRevision:model.snapshot()?.preparationRevision},v4=isWorkspace(),beat=Number($('seek').value);

@@ -340,6 +340,19 @@ test('successful file keeps its result with failed refresh and clears only refre
   assert.equal(native.calls.filter(c=>c.name==='alive_file').length,1);view.dispose();
 });
 
+test('migrated save feedback remains visible when the follow-up refresh fails',async()=>{
+  const page=dom('./alive.html'),native=backend(state());let failSnapshot=false;
+  const invoke=async(name,args)=>{
+    if(name==='alive_current'&&failSnapshot)throw Error(snapshotError);
+    const result=await native.invoke(name,args);
+    if(name==='alive_file'){result.notice='Saved in Alive session v5 format';failSnapshot=true;}
+    return result;
+  };
+  const view=mountAlive({...page,invoke});await settle();await page.ids.get('save').fire('click');
+  assert.equal(page.ids.get('notice').textContent,`Saved in Alive session v5 format Refresh delayed: Error: ${snapshotError}`);
+  view.dispose();
+});
+
 test('ordinary periodic refresh retains ready status and a later explicit file action replaces an old refusal',async()=>{
   const page=dom('./alive.html'),native=backend(state());let refuse=true;
   const invoke=async(name,args)=>{const result=await native.invoke(name,args);if(name==='alive_file'&&refuse)throw Error(dependencyError);return result;};
