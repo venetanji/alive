@@ -146,7 +146,9 @@ mod platform {
         pub unsafe fn from_anchor(anchor:*const c_void)->Option<Self>{
             let mut handle=std::ptr::null_mut();
             if anchor.is_null() {diagnostic!("anchor: stage=null");return None;}
-            if GetModuleHandleExW(4,anchor.cast(),&mut handle)==0 || handle.is_null(){diagnostic!("anchor: stage=module_lookup error={}",std::io::Error::last_os_error());return None;}
+            let status=GetModuleHandleExW(4,anchor.cast(),&mut handle);
+            if status==0 {let error=std::io::Error::last_os_error();diagnostic!("anchor: stage=module_lookup error={error}");return None;}
+            if handle.is_null(){diagnostic!("anchor: stage=module_null");return None;}
             #[cfg(test)]
             if std::env::var_os("ALIVE_MASTER_DIAGNOSTIC_CHILD").is_some() {
                 let mut path=[0u16;32768];let len=GetModuleFileNameW(handle,path.as_mut_ptr(),path.len() as u32) as usize;
@@ -161,7 +163,9 @@ mod platform {
             let address=GetProcAddress(self.handle as *mut c_void,name.as_ptr().cast());
             if address.is_null(){diagnostic!("symbol: name={} stage=missing",String::from_utf8_lossy(&name[..name.len()-1]));return None;}
             let mut owner=std::ptr::null_mut();
-            if GetModuleHandleExW(4,address.cast(),&mut owner)==0 || owner.is_null(){diagnostic!("symbol: name={} address={address:p} stage=owner_lookup error={}",String::from_utf8_lossy(&name[..name.len()-1]),std::io::Error::last_os_error());return None;}
+            let status=GetModuleHandleExW(4,address.cast(),&mut owner);
+            if status==0 {let error=std::io::Error::last_os_error();diagnostic!("symbol: name={} address={address:p} stage=owner_lookup error={error}",String::from_utf8_lossy(&name[..name.len()-1]));return None;}
+            if owner.is_null(){diagnostic!("symbol: name={} address={address:p} stage=owner_null",String::from_utf8_lossy(&name[..name.len()-1]));return None;}
             let same=owner as usize==self.handle;
             diagnostic!("symbol: name={} address={address:p} owner={owner:p} same={same}",String::from_utf8_lossy(&name[..name.len()-1]));
             FreeLibrary(owner);
