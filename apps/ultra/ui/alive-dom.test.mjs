@@ -364,6 +364,17 @@ test('ordinary periodic refresh retains ready status and a later explicit file a
   assert.deepEqual(native.calls.filter(c=>c.name==='alive_file').map(c=>c.args.action),['open','save']);view.dispose();
 });
 
+test('workspace conversion feedback does not misidentify a v5 envelope as a v4 file',async()=>{
+  const initial=state();initial.state.playing=0;initial.capabilities={workspaceConversionAvailable:true,clipBank:false};
+  const page=dom('./alive.html'),native=backend(initial);
+  const invoke=async(name,args)=>name==='alive_enable_workspaces'?structuredClone(native.snapshot):native.invoke(name,args);
+  const view=mountAlive({...page,invoke});await settle();
+  await page.find('Enable MIDI workspaces').fire('click');
+  const status=page.ids.get('notice').textContent;
+  assert.match(status,/MIDI workspaces prepared/);assert.doesNotMatch(status,/Save writes v4/);
+  view.dispose();
+});
+
 test('queued Add note cannot cross successful removal into a reused track index',async()=>{
   const initial=state();initial.state.playing=0;
   const page=dom('./alive.html'),native=backend(initial),boundary=delayedBoundary(native,'alive_device',snapshot=>{

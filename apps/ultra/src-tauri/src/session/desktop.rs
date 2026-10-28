@@ -142,7 +142,8 @@ impl Control {
         if current.saved.score.is_workspaces(){return Err("MIDI workspaces are already enabled".into());}
         let project=workspaces::prospective_from_document(&current.saved.score)?;
         let mut candidate=prepare(&current.saved.with_score(Document::WorkspacesV4(project)),&current.origin)?;
-        candidate.notice=Some("MIDI workspaces enabled: stopped Arrangement at zero. Profile 1 is measured for practical device buffers of at least 256 frames; delivered periods may differ. Audio settings were not changed. Save writes v4.".into());
+        let wire_notice=match candidate.saved.wire {SaveWire::LegacyScore=>"Save writes v4.",SaveWire::V5=>"Save writes session v5 with a v4 score."};
+        candidate.notice=Some(format!("MIDI workspaces enabled: stopped Arrangement at zero. Profile 1 is measured for practical device buffers of at least 256 frames; delivered periods may differ. Audio settings were not changed. {wire_notice}"));
         self.install(candidate)
     }
     fn launch_scene(&mut self,label:&str,generation:u64,preparation_revision:&str,slot:usize)->Result<runtime::RequestResult,String>{
@@ -511,6 +512,12 @@ fn new_session(mut prepared: PreparedSession) -> PreparedSession {
     prepared.saved.wire=SaveWire::V5;
     prepared
 }
+fn enable_clips_for_load(host: &Host, prepared: PreparedSession) -> Result<(PreparedSession,bool),String> {
+    let was_legacy=matches!(prepared.saved.score,Document::LegacyV2(_));
+    let prepared=host.enable_clips(prepared)?;
+    let converted=was_legacy && prepared.saved.score.is_clips();
+    Ok((prepared,converted))
+}
 #[tauri::command]
 pub async fn alive_file(window: WebviewWindow, action: String, path: Option<PathBuf>, generation:u64,draft_revision:u64) -> Result<Option<Snapshot>, String> {
     main_only(window.label())?;
@@ -521,29 +528,29 @@ pub async fn alive_file(window: WebviewWindow, action: String, path: Option<Path
         control.closing = false;
         // Resolve prospective dependencies before any dirty-state decision or native replacement.
         let prospective = match action.as_str() {
-            "new" => { let prepared = control.host.enable_clips(example(window.app_handle())?)?; Some(prepared) },
+            "new" => { Some(enable_clips_for_load(&control.host,example(window.app_handle())?)?) },
             "open" => {
                 let path = match path.clone() { Some(path) => path, None => {
                     let Some(path) = window.dialog().file().set_parent(&window).set_title("Open Alive Session").add_filter("Alive session", &["alive", "json"]).blocking_pick_file() else { return Ok(None); };
                     path.into_path().map_err(|e| e.to_string())?
                 }};
-                let prepared = control.host.enable_clips(read(&path)?)?; Some(prepared)
+                Some(enable_clips_for_load(&control.host,read(&path)?)?)
             }
             "save" | "saveAs" | "quit" => None,
             _ => return Err("Unknown session action".into()),
         };
-        if let Some(prepared)=&prospective { Host::preflight_master(prepared)?; control.driver.reject_retiring()?; }
+        if let Some((prepared,_))=&prospective { Host::preflight_master(prepared)?; control.driver.reject_retiring()?; }
         if !resolve_draft(&window, &mut control)? { return Ok(None); }
         match action.as_str() {
             "save" | "saveAs" => { if !save_current(&window, &mut control, action == "saveAs", path)? { return Ok(None); } }
             "new" | "open" => {
                 if !resolve_dirty(&window, &mut control)? { return Ok(None); }
-                let prepared = prospective.unwrap();
+                let (prepared,converted) = prospective.unwrap();
                 let origin = prepared.origin.clone(); let wire=prepared.saved.wire; control.install(prepared)?;
                 control.saved_path = if action == "open" { Some(origin) } else { None };
                 control.saved_wire = if action == "open" { Some(wire) } else { None };
                 control.save_feedback = None;
-                control.dirty = action == "new" || control.host.prepared.as_ref().is_some_and(|p|p.notice.as_deref()==Some("Upgraded in memory; Save writes session v3"));
+                control.dirty = action == "new" || converted;
             }
             "quit" => {
                 if !resolve_dirty(&window, &mut control)? { return Ok(None); }
@@ -737,7 +744,7 @@ pub fn run(mut context: tauri::Context<tauri::Wry>, path: Option<PathBuf>) {
                 .map_err(std::io::Error::other)?;
             let saved_path = path.as_ref().map(|_| prepared.origin.clone());
             let saved_wire = path.as_ref().map(|_| prepared.saved.wire);
-            let mut host = Host::default(); let prepared=host.enable_clips(prepared).map_err(std::io::Error::other)?;let upgraded=prepared.notice.as_deref()==Some("Upgraded in memory; Save writes session v3");host.install(prepared).map_err(std::io::Error::other)?;
+            let mut host = Host::default(); let (prepared,upgraded)=enable_clips_for_load(&host,prepared).map_err(std::io::Error::other)?;host.install(prepared).map_err(std::io::Error::other)?;
             app.manage(Desktop(Mutex::new(Control { host, runtime:runtime::Runtime::default(),snapshot_sequence:0, driver: crate::audio::Driver::load(app.path().app_data_dir()?.join("audio-settings.json")), generation: 1,
                 dirty: upgraded, saved_path, saved_wire, save_feedback:None, draft: None, draft_revision:0,history:History::default(), closing: false, allow_exit: false, editors: BTreeMap::new() })));
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("alive.html".into()))
@@ -1066,6 +1073,41 @@ mod tests {
 
     fn workspace_control()->Control {
         let mut c=musical_control();let p=c.host.prepared.as_ref().unwrap();let project=workspaces::prospective_from_document(&p.saved.score).unwrap();c.host.prepared=Some(prepare(&p.saved.with_score(Document::WorkspacesV4(project)),&p.origin).unwrap());c
+    }
+    #[test]
+    fn conversion_notices_and_saves_match_the_owner_wire() {
+        const NAME:&str="session::desktop::tests::conversion_notices_and_saves_match_the_owner_wire";
+        if std::env::var("ALIVE_CONVERSION_NOTICE_CHILD").as_deref()!=Ok("1") {
+            let child=std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact",NAME,"--nocapture"]).env("ALIVE_CONVERSION_NOTICE_CHILD","1").env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").output().unwrap();
+            assert!(child.status.success(),"{}\n{}",String::from_utf8_lossy(&child.stdout),String::from_utf8_lossy(&child.stderr));return;
+        }
+        let root=std::env::temp_dir().join(format!("alive-conversion-wire-{}",std::process::id()));std::fs::create_dir_all(&root).unwrap();
+        let mut c=musical_control();
+        for (wire,outer,clip_notice,workspace_notice) in [
+            (SaveWire::LegacyScore,"alive-session-v3","Save writes session v3","Save writes v4"),
+            (SaveWire::V5,"alive-session-v5","Save writes session v5 with a v3 score","Save writes session v5 with a v4 score")
+        ] {
+            let p=read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../alive/examples/two-instruments.alive")).unwrap();let mut saved=p.saved.clone();saved.wire=wire;
+            for track in &mut saved.score.legacy_mut().unwrap().tracks {track.notes.clear();track.automation.clear();}
+            let base=prepare(&saved,&p.origin).unwrap();let (clips,converted)=enable_clips_for_load(&c.host,base).unwrap();assert!(converted);
+            assert!(clips.saved.score.is_clips());assert!(clips.notice.as_deref().unwrap().contains(clip_notice));
+            assert!(!enable_clips_for_load(&c.host,clips.clone()).unwrap().1);
+            let clip_path=root.join(format!("{wire:?}-clips.alive"));
+            let (clip_path,_)=persistence::save_document(&clip_path,&clips.saved,&clips.origin).unwrap();
+            let file:serde_json::Value=serde_json::from_slice(&std::fs::read(clip_path).unwrap()).unwrap();assert_eq!(file["format"],outer);
+            if wire==SaveWire::V5 {assert_eq!(file["score"]["format"],"alive-session-v3");assert_eq!(file["master"]["gain"],1.);}
+            c.host.install(clips).unwrap();c.dirty=false;c.saved_wire=Some(wire);
+            c.enable_workspaces("main",c.generation,c.draft_revision).unwrap();assert!(c.dirty);
+            let candidate=c.host.prepared.as_ref().unwrap();assert!(candidate.notice.as_deref().unwrap().contains(workspace_notice));
+            let path=root.join(format!("{wire:?}-workspace.alive"));save_to_path(&mut c,&path).unwrap();assert!(!c.dirty);
+            let file:serde_json::Value=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(file["format"],if wire==SaveWire::V5 {"alive-session-v5"} else {"alive-session-v4"});
+            if wire==SaveWire::V5 {assert_eq!(file["score"]["format"],"alive-session-v4");assert_eq!(file["master"]["gain"],1.);}
+            save_to_path(&mut c,&path).unwrap();assert!(c.host.prepared.as_ref().unwrap().notice.as_deref().unwrap().contains(workspace_notice));
+            let again:serde_json::Value=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();assert_eq!(again["format"],file["format"]);
+        }
+        unsafe {native::ultra_audio_stop();native::alive_session_reset();for slot in 0..16 {crate::ultra_canvas_close_document(slot);}}
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn workspace_commands_authenticate_origin_generation_revision_and_preparation() {
