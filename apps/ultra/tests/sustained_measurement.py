@@ -51,7 +51,16 @@ class SustainedMeasurement:
         if not valid:
             self._gap('diagnostics_unavailable_or_invalid')
             return None
-        if running not in ('true', 'false') or not isinstance(frames, str) or not frames.isascii() or not frames.isdecimal():
+        if (running not in ('true', 'false') or not isinstance(frames, str) or
+            not frames.isascii() or not frames.isdecimal() or len(frames) > 20):
+            self._gap('transport_unavailable_or_invalid')
+            return None
+        try:
+            frame = int(frames)
+        except ValueError:
+            self._gap('transport_unavailable_or_invalid')
+            return None
+        if frame > (1 << 64) - 1:
             self._gap('transport_unavailable_or_invalid')
             return None
         try:
@@ -62,7 +71,7 @@ class SustainedMeasurement:
         if self._depth:
             self.playing.last = None
         else:
-            self.playing.observe(self.clock(), running == 'true', int(frames), self.action_ordinal)
+            self.playing.observe(self.clock(), running == 'true', frame, self.action_ordinal)
         return record
 
     @contextmanager
@@ -101,11 +110,13 @@ class SustainedMeasurement:
 
     @contextmanager
     def owned(self, cleanup, health):
-        self._check()
+        if threading.get_ident() != self._thread:
+            raise RuntimeError('measurement_wrong_thread')
         old = self._health
-        self._health = health
         failures = []
         try:
+            self._check()
+            self._health = health
             yield
             self._check()
         except BaseException as error:

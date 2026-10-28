@@ -172,3 +172,47 @@ class SustainedTests(unittest.TestCase):
             with self.measure.owned(lambda: cleaned.append(True), health):
                 raise ValueError('body failed')
         self.assertEqual([str(e) for e in failure.exception.exceptions], ['body failed', 'sampler limit'])
+
+    def test_latched_disappearance_on_entry_still_cleans_up(self):
+        from sustained_measurement import ProcessDisappeared
+        def gone(): raise ProcessDisappeared('process exited')
+        with self.assertRaises(ProcessDisappeared): self.measure.observe(gone)
+        events = []
+        def cleanup():
+            events.append('cleanup')
+            raise RuntimeError('cleanup failed')
+        def health():
+            events.append('health')
+            raise RuntimeError('recorder limit')
+        with self.assertRaises(BaseExceptionGroup) as failure:
+            with self.measure.owned(cleanup, health):
+                self.fail('body must not run')
+        self.assertEqual(events, ['cleanup', 'health'])
+        self.assertEqual([str(e) for e in failure.exception.exceptions],
+                         ['process exited', 'cleanup failed', 'recorder limit'])
+
+    def test_outer_health_failure_on_nested_entry_still_cleans_up(self):
+        events = []
+        def outer_health(): raise RuntimeError('outer limit')
+        with self.assertRaises(BaseExceptionGroup) as failure:
+            with self.measure.owned(lambda: events.append('outer cleanup'), outer_health):
+                with self.measure.owned(lambda: events.append('inner cleanup'), lambda: events.append('inner health')):
+                    self.fail('body must not run')
+        self.assertEqual(events, ['inner cleanup', 'inner health', 'outer cleanup'])
+        self.assertEqual(str(failure.exception.exceptions[0]), 'outer limit')
+
+    def test_oversized_frame_breaks_continuity_before_valid_read(self):
+        self.observe(0)
+        self.clock.sleep(1)
+        self.measure.observe(lambda: (diagnostics(), 'true', '9' * 5000))
+        self.clock.sleep(1)
+        self.observe(96000)
+        self.assertEqual(self.playing.seconds, 0)
+        self.assertTrue(any(json.loads(line).get('reason') == 'transport_unavailable_or_invalid'
+                            for line in self.log.path.read_text().splitlines()))
+
+    def test_frame_native_u64_range_is_enforced(self):
+        self.measure.observe(lambda: (diagnostics(), 'true', str((1 << 64) - 1)))
+        self.assertIsNotNone(self.playing.last)
+        self.measure.observe(lambda: (diagnostics(), 'true', str(1 << 64)))
+        self.assertIsNone(self.playing.last)
