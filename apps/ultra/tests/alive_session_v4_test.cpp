@@ -92,6 +92,29 @@ void render(unsigned frames) {
   callback_guard::end();
   assert(ok);
 }
+void master_rejection_freshness_v4() {
+  auto c=prepare();assert(alive_session_configure_v4(&c,nullptr,0));
+  AliveSessionStateV4 score{};score.version=4;score.struct_bytes=sizeof score;
+  AliveMasterStateV1 master{};master.version=1;master.struct_bytes=sizeof master;
+  assert(alive_session_master_snapshot_v4(&score,&master)==ALIVE_MASTER_OK);
+  auto before=score;auto master_before=master;const auto base=score.rejected;
+  assert(!alive_session_validate_prepared_v4(&c,nullptr,0,nullptr,0));
+  assert(state().rejected==base+1);
+  assert(alive_session_master_snapshot_v4(&score,&master)==ALIVE_MASTER_OK);
+  assert(score.rejected==base+1);
+  assert(score.generation==before.generation && score.absolute_frame==before.absolute_frame);assert(score.preparation_revision==before.preparation_revision);
+  assert(std::memcmp(&master,&master_before,sizeof master)==0);
+  assert(alive_session_master_set(1,0.5,987654)==ALIVE_MASTER_OK);
+  assert(alive_session_master_snapshot_v4(&score,&master)==ALIVE_MASTER_OK);
+  assert(score.rejected==base+1);
+  before=score;master_before=master;
+  assert(!alive_session_validate_prepared_v4(&c,nullptr,0,nullptr,0));
+  assert(state().rejected==base+2);
+  assert(alive_session_master_snapshot_v4(&score,&master)==ALIVE_MASTER_OK);
+  assert(score.rejected==base+2);
+  assert(score.generation==before.generation && score.absolute_frame==before.absolute_frame);assert(score.preparation_revision==before.preparation_revision);
+  assert(std::memcmp(&master,&master_before,sizeof master)==0);
+}
 void master_v4_fifo_and_publication() {
   auto c=prepare();assert(alive_session_configure_v4(&c,nullptr,0));
   assert(alive_session_master_set(1,0.5,1)==ALIVE_MASTER_OK);
@@ -501,6 +524,7 @@ int main(int argc, char **argv) {
     return 0;
   }
 
+  master_rejection_freshness_v4();
   master_v4_fifo_and_publication();
   for (unsigned profile : {1u, 2u}) {
     AliveSessionLimitsV4 limits{};

@@ -291,6 +291,29 @@ void configure_stopped(AliveSessionConfigV3 &c) {
   assert(alive_session_configure_v3(&c));
   assert(ultra_external_start());
 }
+void master_rejection_freshness_v3() {
+  auto c=prepare();finalize(c);assert(alive_session_configure_v3(&c));
+  AliveSessionStateV3 score{};score.version=3;score.struct_bytes=sizeof score;
+  AliveMasterStateV1 master{};master.version=1;master.struct_bytes=sizeof master;
+  assert(alive_session_master_snapshot_v3(&score,&master)==ALIVE_MASTER_OK);
+  auto before=score;auto master_before=master;const auto base=score.rejected;
+  assert(!alive_session_validate_prepared_v3(&c,nullptr,0));
+  assert(state().rejected==base+1);
+  assert(alive_session_master_snapshot_v3(&score,&master)==ALIVE_MASTER_OK);
+  assert(score.rejected==base+1);
+  assert(score.generation==before.generation && score.absolute_frame==before.absolute_frame);assert(score.preparation_revision==before.preparation_revision);
+  assert(std::memcmp(&master,&master_before,sizeof master)==0);
+  assert(alive_session_master_set(1,0.5,987654)==ALIVE_MASTER_OK);
+  assert(alive_session_master_snapshot_v3(&score,&master)==ALIVE_MASTER_OK);
+  assert(score.rejected==base+1);
+  before=score;master_before=master;
+  assert(!alive_session_validate_prepared_v3(&c,nullptr,0));
+  assert(state().rejected==base+2);
+  assert(alive_session_master_snapshot_v3(&score,&master)==ALIVE_MASTER_OK);
+  assert(score.rejected==base+2);
+  assert(score.generation==before.generation && score.absolute_frame==before.absolute_frame);assert(score.preparation_revision==before.preparation_revision);
+  assert(std::memcmp(&master,&master_before,sizeof master)==0);
+}
 void master_v3_fifo_and_publication() {
   auto c=prepare();finalize(c);assert(alive_session_configure_v3(&c));
   assert(alive_session_master_set(1,0.5,1)==ALIVE_MASTER_OK);
@@ -1260,6 +1283,7 @@ int main(int argc, char **argv) {
   }
 #endif
   admission();
+  master_rejection_freshness_v3();
   master_v3_fifo_and_publication();
   assert(playback({1}) == playback({31, 63, 64, 127, 1024, 1}));
   transitions();
