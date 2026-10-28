@@ -431,7 +431,7 @@ int render_audio(Frames n,float* l,float* r,bool with_midi){
    if(canvas.failed()||!std::isfinite(left)||!std::isfinite(right)||std::abs(left)>std::numeric_limits<float>::max()||std::abs(right)>std::numeric_limits<float>::max()){
     engine.panic();break;
    }
-   l[frame]=float(left);r[frame]=float(right);
+   session.observe_master(hosted);l[frame]=float(left);r[frame]=float(right);
    session.advance(canvas,left,right);
   }else {sequence.sample(frame,emit);session.advance(canvas,0,0);}
  }

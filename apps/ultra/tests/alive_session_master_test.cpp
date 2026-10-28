@@ -50,6 +50,8 @@ int main() {
   auto& track=config.tracks[0];track.document=0;track.note_node=1;track.revision=graph.revision;track.output_channels=2;track.output_layout=2;track.gain=1;
   track.parameter_count=1;track.parameters[0]={3,0,1,0,127,0,127};
   config.events[0]={0,0,ALIVE_SESSION_NOTE_ON,60,0,127};config.event_count=1;
+  auto unrelated=graph;unrelated.revision=101;assert(ultra_canvas_install_document(1,&unrelated));
+  assert(!alive_session_configure(&config));assert(ultra_canvas_close_document(1));
   assert(alive_session_configure(&config));
   assert(set(1, 0.5, 1) == ALIVE_MASTER_OK);
   AliveSessionStateV2 score{};score.version=2;score.struct_bytes=sizeof(score);
@@ -149,20 +151,28 @@ int main() {
   assert(left[0]==1.f&&right[0]==2.f);assert(snapshot(&score,&master)==ALIVE_MASTER_OK);
   assert(master.peak_left==1.&&master.peak_right==2.&&master.clip_mask==2);
   ultra_audio_stop();assert(alive_session_reset());assert(ultra_canvas_close_document(0));
-  UltraCanvasGraph overload{};overload.revision=105;overload.node_count=10;overload.edge_count=9;
+  UltraCanvasGraph overload{};overload.revision=105;overload.node_count=11;overload.edge_count=10;
   overload.nodes[0].id=1;overload.nodes[0].kind=60;overload.nodes[0].p0=4;
   overload.nodes[1].id=2;overload.nodes[1].kind=38;std::strcpy(overload.nodes[1].text,"100000");
-  for(unsigned i=2;i<9;++i){overload.nodes[i].id=i+1;overload.nodes[i].kind=41;overload.nodes[i].p0=100000;overload.edges[i-2]={i,0,i+1,0};}
-  overload.nodes[9].id=10;overload.nodes[9].kind=49;std::strcpy(overload.nodes[9].text,"1 2");
-  overload.edges[7]={9,0,10,0};overload.edges[8]={9,0,10,1};
+  for(unsigned i=2;i<10;++i){overload.nodes[i].id=i+1;overload.nodes[i].kind=41;overload.nodes[i].p0=100000;overload.edges[i-2]={i,0,i+1,0};}
+  overload.nodes[10].id=11;overload.nodes[10].kind=49;std::strcpy(overload.nodes[10].text,"1 2");
+  overload.edges[8]={10,0,11,0};overload.edges[9]={10,0,11,1};
   assert(ultra_canvas_install_document(0,&overload));config.track_count=1;config.event_count=0;track.revision=105;track.parameter_count=0;
   assert(alive_session_configure(&config));assert(set(1,4.,400001)==ALIVE_MASTER_OK);
   assert(ultra_external_start());assert(alive_session_start());left[0]=right[0]=99.f;
   assert(!ultra_external_render(1,left,right));assert(left[0]==0.f&&right[0]==0.f);
   assert(snapshot(&score,&master)==ALIVE_MASTER_OK);
   assert(std::isfinite(master.peak_left)&&std::isfinite(master.peak_right));
-  assert(master.peak_left>std::numeric_limits<float>::max() && master.peak_right>std::numeric_limits<float>::max() && master.clip_mask==3);
+  assert(master.observation_start_frame==master.observation_end_frame && master.peak_left==0. && master.peak_right==0. && master.clip_mask==3);
   assert(std::isfinite(score.tracks[0].peak_left)&&std::isfinite(score.tracks[0].peak_right));
+  ultra_audio_stop();assert(alive_session_reset());assert(ultra_canvas_close_document(0));
+  overload.revision=106;overload.nodes[1].kind=44;overload.nodes[1].p0=24000;overload.nodes[1].p1=0.000001;overload.nodes[1].text[0]=0;
+  assert(ultra_canvas_install_document(0,&overload));track.revision=106;assert(alive_session_configure(&config));
+  assert(set(1,4.,400002)==ALIVE_MASTER_OK);assert(ultra_external_start());assert(alive_session_start());
+  left[0]=right[0]=left[1]=right[1]=99.f;assert(!ultra_external_render(2,left,right));
+  assert(left[0]==0.f&&right[0]==0.f&&left[1]==0.f&&right[1]==0.f);assert(snapshot(&score,&master)==ALIVE_MASTER_OK);
+  assert(master.observation_end_frame==master.observation_start_frame+1);
+  assert(master.peak_left>1.&&master.peak_left<std::numeric_limits<float>::max()&&master.peak_right==master.peak_left&&master.clip_mask==3);
   ultra_audio_stop();assert(alive_session_reset());assert(ultra_canvas_close_document(0));
   assert(dlclose(library) == 0);
 }

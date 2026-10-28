@@ -967,10 +967,19 @@ mod tests {
         if super::super::native_master::fresh_process("session::desktop::tests::master_failed_install_rolls_back_gain_and_receipt"){return;}
         let _native_guard=crate::tests::NATIVE_FFI_TEST_LOCK.lock().unwrap();
         let mut c=musical_control();let mut original=c.host.prepared.clone().unwrap();original.saved.master.gain=0.5;original.saved.wire=SaveWire::V5;
+        let ids=original.saved.score.tracks().iter().map(|track|track.id().to_owned()).collect::<Vec<_>>();
+        original.saved.score.set_mixer(&ids[0],1.,false,false).unwrap();original.saved.score.set_mixer(&ids[1],1.,true,false).unwrap();
+        original.events.clear();original.devices[0].manifest.parameters.clear();
+        let note=original.devices[0].manifest.note_node.unwrap();let mut graph=crate::canvas::NativeGraph::default();
+        graph.node_count=3;graph.edge_count=2;graph.nodes[0].id=note;graph.nodes[0].kind=60;graph.nodes[0].p0=4.;
+        graph.nodes[1].id=100001;graph.nodes[1].kind=38;graph.nodes[1].text[..4].copy_from_slice(b"0.25");
+        graph.nodes[2].id=100002;graph.nodes[2].kind=49;graph.nodes[2].text[..3].copy_from_slice(b"1 2");
+        graph.edges[0]=crate::canvas::NativeEdge{from:100001,outlet:0,to:100002,inlet:0};graph.edges[1]=crate::canvas::NativeEdge{from:100001,outlet:0,to:100002,inlet:1};
+        original.devices[0].graph=graph;
         c.accepted_serial=c.host.install(original.clone()).unwrap();let first=c.accepted_serial;
         let mut before_left=[0f32;512];let mut before_right=[0f32;512];
         unsafe{assert_eq!(native::ultra_external_start(),1);assert_eq!(native::alive_session_start(),1);assert_eq!(native::ultra_external_render(512,before_left.as_mut_ptr(),before_right.as_mut_ptr()),1);native::ultra_audio_stop();}
-        assert!(before_left.iter().chain(&before_right).any(|sample|*sample!=0.));
+        assert_eq!(before_left[0],0.125);assert_eq!(before_right[0],0.125);
         let mut candidate=original.clone();candidate.saved.master.gain=0.75;
         super::super::native_master::set_serial_for_test(u64::MAX-2);
         host::test_fail_after_reset(1);
@@ -979,9 +988,11 @@ mod tests {
         assert!(c.accepted_serial>first);assert_eq!(c.accepted_serial,u64::MAX);
         let mut score=native::StateV2::default();let mut master=super::super::native_master::State::output();
         assert_eq!(unsafe{(native::master_capability().unwrap().snapshot_v2)((&mut score as *mut native::StateV2).cast(),&mut master)},1);
-        assert_eq!(master.applied_serial,c.accepted_serial);assert_eq!(master.target_gain,original.saved.master.gain);assert_eq!(master.current_gain,original.saved.master.gain);
+        assert_eq!(master.applied_serial,c.accepted_serial);
         let mut after_left=[0f32;512];let mut after_right=[0f32;512];
         unsafe{assert_eq!(native::ultra_external_start(),1);assert_eq!(native::alive_session_start(),1);assert_eq!(native::ultra_external_render(512,after_left.as_mut_ptr(),after_right.as_mut_ptr()),1);native::ultra_audio_stop();}
+        assert_eq!(after_left[0],0.125);assert_eq!(after_right[0],0.125);
+        assert_eq!(master.target_gain,original.saved.master.gain);assert_eq!(master.current_gain,original.saved.master.gain);
         assert_eq!(before_left,after_left);assert_eq!(before_right,after_right);
         unsafe{native::alive_session_reset();for slot in 0..16{crate::ultra_canvas_close_document(slot);}}
     }

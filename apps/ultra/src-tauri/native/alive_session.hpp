@@ -372,14 +372,16 @@ class AliveSession {
   if(master_ramp_){const unsigned step=65-master_ramp_;master_.current_gain=master_from_+(master_.target_gain-master_from_)*double(step)/64.;--master_ramp_;}
   sum[0]*=master_.current_gain;sum[1]*=master_.current_gain;
   if(std::isfinite(sum[0])){
-   master_.peak_left=std::max(master_.peak_left,std::abs(sum[0]));
    if(std::abs(sum[0])>1.)master_.clip_mask|=1;
   }
   if(std::isfinite(sum[1])){
-   master_.peak_right=std::max(master_.peak_right,std::abs(sum[1]));
    if(std::abs(sum[1])>1.)master_.clip_mask|=2;
   }
   return sum;
+ }
+ void observe_master(const std::array<double,2>& sample)noexcept{
+  if(std::isfinite(sample[0]))master_.peak_left=std::max(master_.peak_left,std::abs(sample[0]));
+  if(std::isfinite(sample[1]))master_.peak_right=std::max(master_.peak_right,std::abs(sample[1]));
  }
  void advance(CanvasWorkspace& workspace,double left,double right)noexcept{
   ++state_.absolute_frame;master_.observation_end_frame=state_.absolute_frame;state_.peak_left=std::max(state_.peak_left,std::abs(left));state_.peak_right=std::max(state_.peak_right,std::abs(right));if(mode_!=Mode::Legacy){advance_v3(workspace);return;}if(!state_.playing)return;
