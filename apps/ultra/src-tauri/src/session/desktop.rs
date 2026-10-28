@@ -1028,8 +1028,9 @@ mod tests {
         assert_eq!(c.accepted_serial,accepted);assert!(!c.dirty);assert_eq!(c.host.prepared.as_ref().unwrap().saved,before);
         assert_eq!(c.draft,draft);assert_eq!(c.draft_revision,revision);assert_eq!(serde_json::to_value(c.history.view()).unwrap(),history);
         unsafe{native::ultra_audio_stop();}
-        assert!(c.master_gain("main",7,0.5).unwrap().changed);assert!(c.accepted_serial>accepted);assert!(c.dirty);assert_eq!(c.draft,draft);
-        assert_eq!(c.host.prepared.as_ref().unwrap().saved.wire,SaveWire::V5);
+        let receipt=c.master_gain("main",7,0.5).unwrap();assert!(receipt.changed);assert_eq!(receipt.accepted_gain,0.5);
+        assert!(c.accepted_serial>accepted);assert_eq!(receipt.accepted_serial,c.accepted_serial.to_string());assert!(c.dirty);assert_eq!(c.draft,draft);
+        assert_eq!(c.host.prepared.as_ref().unwrap().saved.master.gain,0.5);assert_eq!(c.host.prepared.as_ref().unwrap().saved.wire,SaveWire::V5);
         unsafe{native::alive_session_reset();for slot in 0..16{crate::ultra_canvas_close_document(slot);}}
     }
     #[test]
