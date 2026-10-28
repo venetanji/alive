@@ -291,27 +291,34 @@ void configure_stopped(AliveSessionConfigV3 &c) {
   assert(alive_session_configure_v3(&c));
   assert(ultra_external_start());
 }
+void assert_score_unchanged(AliveSessionStateV3 before, AliveSessionStateV3 after) {
+  // The rejection counter is sampled independently of the published score.
+  before.rejected=after.rejected=0;
+  assert(std::memcmp(&before,&after,sizeof before)==0);
+}
 void master_rejection_freshness_v3() {
   auto c=prepare();finalize(c);assert(alive_session_configure_v3(&c));
   AliveSessionStateV3 score{};score.version=3;score.struct_bytes=sizeof score;
   AliveMasterStateV1 master{};master.version=1;master.struct_bytes=sizeof master;
   assert(alive_session_master_snapshot_v3(&score,&master)==ALIVE_MASTER_OK);
-  auto before=score;auto master_before=master;const auto base=score.rejected;
+  auto before=score;auto legacy_before=state();auto master_before=master;const auto base=score.rejected;
   assert(!alive_session_validate_prepared_v3(&c,nullptr,0));
-  assert(state().rejected==base+1);
+  auto legacy_after=state();assert(legacy_after.rejected==base+1);
+  assert_score_unchanged(legacy_before,legacy_after);
   assert(alive_session_master_snapshot_v3(&score,&master)==ALIVE_MASTER_OK);
   assert(score.rejected==base+1);
-  assert(score.generation==before.generation && score.absolute_frame==before.absolute_frame);assert(score.preparation_revision==before.preparation_revision);
+  assert_score_unchanged(before,score);
   assert(std::memcmp(&master,&master_before,sizeof master)==0);
   assert(alive_session_master_set(1,0.5,987654)==ALIVE_MASTER_OK);
   assert(alive_session_master_snapshot_v3(&score,&master)==ALIVE_MASTER_OK);
   assert(score.rejected==base+1);
-  before=score;master_before=master;
+  before=score;legacy_before=state();master_before=master;
   assert(!alive_session_validate_prepared_v3(&c,nullptr,0));
-  assert(state().rejected==base+2);
+  legacy_after=state();assert(legacy_after.rejected==base+2);
+  assert_score_unchanged(legacy_before,legacy_after);
   assert(alive_session_master_snapshot_v3(&score,&master)==ALIVE_MASTER_OK);
   assert(score.rejected==base+2);
-  assert(score.generation==before.generation && score.absolute_frame==before.absolute_frame);assert(score.preparation_revision==before.preparation_revision);
+  assert_score_unchanged(before,score);
   assert(std::memcmp(&master,&master_before,sizeof master)==0);
 }
 void master_v3_fifo_and_publication() {
