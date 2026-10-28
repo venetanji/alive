@@ -2,7 +2,7 @@ import {OBJECTS, objectText, portHelp} from './canvas-catalog.mjs';
 import {nodeSpec} from './canvas-model.mjs';
 import {printPopupText} from './canvas-print-ui.mjs';
 
-export function createNodeView(node,{doc,select,dragStart,edit,portClick,portDown,hover,unhover,context,operate,parameter,tab,resize,resized,getZoom=()=>1}) {
+export function createNodeView(node,{doc,select,dragStart,edit,portClick,portDown,hover,unhover,context,operate,parameter,tab,resize,resized,drafts,getZoom=()=>1}) {
   const s={...OBJECTS[node.type],...nodeSpec(node)},make=(tag,className,text)=>{const e=doc.createElement(tag);if(className)e.className=className;if(text!==undefined)e.textContent=text;return e;};
   const message=['message','message_box'].includes(node.type);
   const portCount=Math.max(s.inlets.length,s.outlets.length),minimumWidth=node.type==='gain'?30:portCount>1?portCount*18:12;
@@ -163,6 +163,7 @@ export function createNodeView(node,{doc,select,dragStart,edit,portClick,portDow
     });
     input.addEventListener('keyup',()=>{keyContinuous=false;});
     input.addEventListener('blur',()=>{if(!input.commitDraft()){input.focus();return;}finishControl();});
+    drafts?.watch(input,()=>dirty);
     inputs.set('value',input);body.append(input);
     if(node.type==='gain'){level=make('span','gain-value',String(node.params.value));body.append(level);}
     if(node.type==='slider'){level=make('span','slider-value',String(node.params.value));body.append(level);}
@@ -243,7 +244,7 @@ export function createNodeView(node,{doc,select,dragStart,edit,portClick,portDow
     }
     for(const direction of ['in','out'])portElements[direction].forEach((b,i)=>{b.tabIndex=locked&&control?-1:0;b.classList.toggle('pending',pending?.id===current.id&&pending.direction===direction&&pending.index===i);});
   }
-  return{type:node.type,configuration:nodeConfiguration(node),element,header,inputs,ports:portElements,minimumWidth,update,get resizePreview(){return sizing?{width:sizing.width,height:sizing.height}:null;},cancelInteraction,dispose(){cancelInteraction();doc.defaultView?.removeEventListener('blur',windowBlur);}};
+  return{type:node.type,configuration:nodeConfiguration(node),element,header,inputs,ports:portElements,minimumWidth,update,get resizePreview(){return sizing?{width:sizing.width,height:sizing.height}:null;},cancelInteraction,dispose(){for(const input of inputs.values())drafts?.forget(input);cancelInteraction();doc.defaultView?.removeEventListener('blur',windowBlur);}};
 }
 
 export const nodeConfiguration=node=>JSON.stringify([node.params.args,node.params.name,node.params.channels,node.patcher?.nodes.filter(child=>['inlet','outlet'].includes(child.type)).map(child=>[child.id,child.type,child.x])]);

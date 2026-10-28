@@ -450,6 +450,33 @@ test('saving an invalid focused number refuses the snapshot until cancelled',asy
   assert.equal(p.calls.filter(c=>c.name==='document_save').length,1);
   await p.dispose();
 });
+test('a parked invalid number blocks Save and close after focus moves',async()=>{
+  const p=await mountHistoryControl();await p.ids.get('lock-patch').fire('click');
+  const input=p.all('objects').find(e=>e.dataset.parameter==='value');p.document.activeElement=input;
+  input.value='';await input.fire('input');await input.fire('blur');p.document.activeElement=p.ids.get('document-save');
+  await p.documents.action('save').catch(()=>{});
+  assert.equal(p.operations.filter(c=>c.name==='document_save').length,0);
+  await assert.rejects(p.documents.session.flushBeforeClose({requestLabel:'owner',token:55}),/invalid focused edit/);
+  assert.equal(p.operations.find(c=>c.name==='document_close_flushed').args.token,55);
+  assert.match(p.operations.find(c=>c.name==='document_close_flushed').args.error,/invalid focused edit/);
+  assert.equal(input.value,'');await p.dispose();
+});
+test('parked invalid number survives container reconstruction',async()=>{
+  const p=await mount(true);p.controller.load({version:1,profile:'ultra-canvas-v1',nodes:[makeNode('number',1,0,0,{value:10})],edges:[]});await p.controller.flush();
+  await p.ids.get('lock-patch').fire('click');const input=p.all('objects').find(e=>e.dataset.parameter==='value');p.document.activeElement=input;
+  input.value='';await input.fire('input');await input.fire('blur');p.document.activeElement=p.ids.get('document-save');
+  p.controller.add('bang',100,100);await p.controller.flush();
+  assert.equal(p.ids.get('objects').children.length,1);assert.equal(p.all('objects').find(e=>e.dataset.parameter==='value'),input);assert.equal(input.value,'');
+  await input.fire('keydown',{key:'Escape'});assert.equal(p.ids.get('objects').children.length,2);await p.dispose();
+});
+test('preflight commits valid parked drafts and rejects another invalid draft',async()=>{
+  const p=await mount(true);p.controller.load({version:1,profile:'ultra-canvas-v1',nodes:[makeNode('number',1,0,0,{value:10}),makeNode('number',2,100,0,{value:20})],edges:[]});await p.controller.flush();
+  await p.ids.get('lock-patch').fire('click');const inputs=p.all('objects').filter(e=>e.dataset.parameter==='value');
+  p.document.activeElement=inputs[0];inputs[0].value='42';await inputs[0].fire('input');
+  p.document.activeElement=inputs[1];inputs[1].value='';await inputs[1].fire('input');p.document.activeElement=p.ids.get('document-save');
+  await p.documents.action('save').catch(()=>{});assert.equal(p.calls.filter(c=>c.name==='document_save').length,0);
+  assert.equal(p.controller.getState().document.nodes[0].params.value,42);assert.equal(inputs[1].value,'');await p.dispose();
+});
 test('an out-of-range number draft is not clamped by Enter',async()=>{
   const p=await mount(true);
   p.controller.load({version:1,profile:'ultra-canvas-v1',nodes:[makeNode('number',1,0,0,{value:10})],edges:[]});
@@ -886,13 +913,14 @@ test('unchanged stopped status polls preserve cable paths while cable inputs inv
 // Delayed history still runs through the real shared controller and node views.
 async function mountHistoryControl(type='number') {
   let patch=new CanvasDocument({version:2,profile:'ultra-patcher-v2',nodes:[makeNode(type,1,40,50,{value:150})],edges:[]}).document;
-  let revision=1,hold=false,release;
+  let revision=1,hold=false,release,holdCommit=false,releaseCommit,cancelSave=false;
   const operations=[],past=[],future=[],descriptor=()=>({shared:true,id:1,label:'owner',ownerLabel:'owner',title:'Numeric',kind:'patch',viewPath:[],
     patch:structuredClone(patch),authoringRevision:revision,runtimeRevision:revision,canUndo:past.length>0,canRedo:future.length>0});
   const p=await mount(true,{documentCurrent:descriptor(),invokeOverride:async(name,args,fallback)=>{
     operations.push({name,args});
     if(name==='document_current')return descriptor();
     if(name==='document_commit'){
+      if(holdCommit)await new Promise(resolve=>releaseCommit=resolve);
       assert.equal(args.baseRevision,revision);past.push(structuredClone(patch));future.length=0;
       patch=new CanvasDocument(args.patch).document;revision++;
       return{accepted:true,document:descriptor()};
@@ -905,10 +933,11 @@ async function mountHistoryControl(type='number') {
       return{accepted:true,document:descriptor()};
     }
     if(name==='canvas_status')return{revision,active:true,nodes:[],console:[]};
+    if(name==='document_save'&&cancelSave)return null;
     return fallback(name,args);
   }});
   p.controller.parameter(1,'value',20);await p.controller.flush();
-  return{...p,operations,get canonical(){return patch;},async holdHistory(direction){
+  return{...p,operations,get canonical(){return patch;},get ownerRevision(){return revision;},pauseCommit(){holdCommit=true;return()=>{holdCommit=false;releaseCommit();};},cancelNextSave(){cancelSave=true;},async holdHistory(direction){
     hold=true;const promise=p.controller[direction]();await settle();
     return{promise,release(){hold=false;release();}};
   }};
@@ -933,6 +962,22 @@ test('close flush reports a focused invalid draft without admitting or acknowled
   const calls=p.operations.slice(start);assert.equal(calls.filter(c=>c.name==='document_commit').length,0);
   assert.match(calls.find(c=>c.name==='document_close_flushed').args.error,/invalid focused edit/);
   assert.equal(p.canonical.nodes[0].params.value,20);await p.dispose();
+});
+test('close acknowledgement waits for delayed owner admission and advances exactly one revision',async()=>{
+  const p=await mountHistoryControl();await p.ids.get('lock-patch').fire('click');
+  const input=p.all('objects').find(e=>e.dataset.parameter==='value');p.document.activeElement=input;input.value='42';await input.fire('input');
+  const before=p.ownerRevision,release=p.pauseCommit(),start=p.operations.length,closing=p.documents.session.flushBeforeClose({requestLabel:'owner',token:33});
+  await settle();assert.equal(p.ownerRevision,before);assert.equal(p.operations.slice(start).some(c=>c.name==='document_close_flushed'),false);
+  release();await closing;assert.equal(p.ownerRevision,before+1);assert.equal(p.canonical.nodes[0].params.value,42);
+  const calls=p.operations.slice(start);assert.equal(calls.filter(c=>c.name==='document_commit').length,1);
+  assert.ok(calls.findIndex(c=>c.name==='document_commit')<calls.findIndex(c=>c.name==='document_close_flushed'));await p.dispose();
+});
+test('cancelled Save As retains the committed focused draft in the owner',async()=>{
+  const p=await mountHistoryControl();await p.ids.get('lock-patch').fire('click');
+  const input=p.all('objects').find(e=>e.dataset.parameter==='value');p.document.activeElement=input;input.value='42';await input.fire('input');
+  const before=p.ownerRevision;p.cancelNextSave();assert.equal(await p.documents.action('save-as'),false);
+  assert.equal(p.ownerRevision,before+1);assert.equal(p.canonical.nodes[0].params.value,42);
+  assert.equal(p.operations.filter(c=>c.name==='document_save').at(-1).args.saveAs,true);await p.dispose();
 });
 
 for(const type of ['number','number_int','flonum'])for(const direction of ['undo','redo']) {

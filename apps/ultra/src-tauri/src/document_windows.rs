@@ -267,7 +267,11 @@ pub async fn document_save(window: WebviewWindow, save_as: bool) -> Result<Optio
     let result = tauri::async_runtime::spawn_blocking(move || {
         let app = window.app_handle();
         let state = app.state::<Documents>();
-        let current = state.0.lock().map_err(|_| "Document lock poisoned")?.get_open(window.label())?.clone();
+        let (current, view) = {
+            let registry = state.0.lock().map_err(|_| "Document lock poisoned")?;
+            (registry.get_open(window.label())?.clone(), registry.descriptor(window.label())?)
+        };
+        commands::trace_document("save_begin", &view, 0, u8::from(save_as));
         let patch = current.patch.clone().ok_or("Patch is not ready to save")?;
         let direct = !save_as && current.kind == Kind::Patch && current.source.is_none();
         let path = if direct { current.path.clone() } else { None };
@@ -278,7 +282,7 @@ pub async fn document_save(window: WebviewWindow, save_as: bool) -> Result<Optio
                 let mut picker = window.dialog().file().set_parent(&window).set_title("Save Ultra Patch")
                     .add_filter("Ultra patch", &["ultra"]).set_file_name(format!("{name}.ultra"));
                 if let Some(parent) = current.path.as_ref().and_then(|p| p.parent()) { picker = picker.set_directory(parent); }
-                let Some(path) = picker.blocking_save_file() else { return Ok(None); };
+                let Some(path) = picker.blocking_save_file() else { commands::trace_document("save_cancel", &view, 0, u8::from(save_as)); return Ok(None); };
                 path.into_path().map_err(|e| format!("Choose a local save location: {e}"))?
             }
         };
@@ -287,6 +291,7 @@ pub async fn document_save(window: WebviewWindow, save_as: bool) -> Result<Optio
         registry.check_save_path(window.label(), &path)?;
         let path = documents::save_patch(&path, &patch)?;
         let document = registry.saved(window.label(), path, patch)?;
+        commands::trace_document("save_done", &document, 0, u8::from(save_as));
         drop(registry);
         let registry = state.0.lock().map_err(|_| "Document lock poisoned")?;
         commands::broadcast(app, &registry, &document.owner_label);
@@ -393,6 +398,7 @@ fn prepare_quit_owner(app: &AppHandle, label: &str, token: u64) {
     let (Ok(mut registry), Ok(quit)) = (state.0.lock(), state.1.lock()) else { return; };
     if quit.current() != Some(label) || quit.generation != token || quit.saves != 0 { return; }
     let Ok(document) = registry.get(label) else { drop(quit); drop(registry); cancel_quit(app); return; };
+    commands::trace_document("quit_prepare", document, token, 0);
     if document.close_pending { return; }
     let gate = registry.begin_close(label);
     match gate {
@@ -687,7 +693,11 @@ fn document_menu(app: &AppHandle, label: &str) -> tauri::Result<tauri::menu::Men
     use tauri::menu::{MenuBuilder, SubmenuBuilder};
     let id = |action| format!("doc:{label}:{action}");
     let file = SubmenuBuilder::new(app, "File").text(id("new"), "New Patch").text(id("open"), "Open...")
-        .separator().text(id("save"), "Save").text(id("save-as"), "Save As...").separator().text(id("close"), "Close Window").build()?;
+        .separator().text(id("save"), "Save").text(id("save-as"), "Save As...").separator().text(id("close"), "Close Window");
+    #[cfg(not(target_os = "macos"))]
+    let file = file.separator().item(&tauri::menu::MenuItemBuilder::with_id("ultra-quit", "Quit Ultra")
+        .accelerator("CmdOrCtrl+Q").build(app)?);
+    let file = file.build()?;
     let help = SubmenuBuilder::new(app, "Help").text(id("library"), "Help & Examples").build()?;
     let menu = MenuBuilder::new(app);
     #[cfg(target_os = "macos")]

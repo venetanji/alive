@@ -4,7 +4,7 @@ import {createDevicePlayer} from './canvas-device-player.mjs';
 import {REGISTRY} from './canvas-model.mjs';
 import {treeNodes} from './canvas-hierarchy.mjs';
 
-export function mountDevicePanel({doc,win,controller,invoke,beforeOpen=()=>{}}){
+export function mountDevicePanel({doc,win,controller,invoke,beforeOpen=()=>{},drafts}){
   const $=id=>doc.querySelector('#'+id),panel=$('instrument-panel');
   const make=(tag,className,text)=>{const node=doc.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;};
   const guard=fn=>(...args)=>{try{return Promise.resolve(fn(...args)).catch(error=>controller.notice(error));}catch(error){controller.notice(error);return Promise.resolve();}};
@@ -52,6 +52,7 @@ export function mountDevicePanel({doc,win,controller,invoke,beforeOpen=()=>{}}){
         try{write(value);return true;}catch(error){numericDirty=true;controller.notice(error);return false;}
       };
       numeric.cancelDraft=()=>{numericDirty=false;numeric.value=original;};
+      numeric.hasDraft=()=>numericDirty;drafts?.watch(numeric,()=>numericDirty);
       numeric.addEventListener('change',()=>{if(!numericDirty)numericDirty=true;if(!numeric.commitDraft())numeric.focus();});
       numeric.addEventListener('blur',()=>{if(!numeric.commitDraft())numeric.focus();});
       numeric.addEventListener('keydown',e=>{if(e.key==='Escape'&&numericDirty){e.preventDefault();e.stopPropagation();numeric.cancelDraft();}else if(['Enter','Tab'].includes(e.key)&&!numeric.commitDraft())e.preventDefault();});
@@ -74,7 +75,7 @@ export function mountDevicePanel({doc,win,controller,invoke,beforeOpen=()=>{}}){
     for(const binding of bindings){
       const {range,numeric}=inputs.get(binding.key),value=values[binding.key];
       if(range.value!==String(value))range.value=String(value);
-      if(doc.activeElement!==numeric)numeric.value=String(Number(value.toFixed(4)));
+      if(doc.activeElement!==numeric&&!numeric.hasDraft?.())numeric.value=String(Number(value.toFixed(4)));
       range.disabled=numeric.disabled=!!state.closing||state.faulted;
     }
     const newPresets=JSON.stringify(device.presets.map(preset=>preset.name));

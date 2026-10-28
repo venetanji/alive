@@ -120,6 +120,20 @@ test('optimistic edits serialize and stale disjoint edits rebase without overwri
   const commits=host.calls.filter(call=>call.name==='document_commit');
   assert.ok(commits.some(call=>call.args.baseRevision===1));assert.equal(host.revision,3);
 });
+test('overlapping root and child authoring settles before the child close barrier completes',async()=>{
+  const {host,owner,child}=await views({broadcast:true}),release=host.holdNextCommit();
+  child.parameter(4,'value',73);await tick();
+  const closing=child.flushBeforeClose({requestLabel:'child',token:7});
+  owner.parameter(1,'value',42);await owner.flush();
+  assert.equal(host.revision,2);assert.equal(host.patch.nodes[0].params.value,42);
+  let closed=false;closing.then(()=>{closed=true;});await tick();assert.equal(closed,false);
+  release();await closing;
+  assert.equal(host.revision,3);assert.equal(host.patch.nodes[0].params.value,42);
+  assert.equal(host.patch.nodes[2].patcher.nodes[0].params.value,73);
+  const commits=host.calls.filter(call=>call.name==='document_commit');
+  assert.deepEqual(commits.map(call=>[call.label,call.args.baseRevision]),[['child',1],['owner',1],['child',2]]);
+  assert.equal(child.getState().closing,true);child.cancelClose({requestLabel:'child',token:7});
+});
 test('simultaneous changes to one field retain the canonical tree and report conflict',async()=>{
   const {host,owner,child}=await views();child.reveal(1);
   owner.move(1,100,100);await owner.flush();child.move(1,200,200);await child.flush();

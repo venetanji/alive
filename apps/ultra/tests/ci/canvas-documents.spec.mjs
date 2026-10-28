@@ -85,4 +85,10 @@ test('Ctrl+S commits a focused number before saving its owner',async({page})=>{
   expect(calls.filter(call=>call.name==='document_commit')).toHaveLength(1);
   expect(calls.find(call=>call.name==='document_save').args.patch.nodes[0].params.value).toBe(42);
   expect(calls.findIndex(call=>call.name==='document_commit')).toBeLessThan(calls.findIndex(call=>call.name==='document_save'));
+  await input.fill('');await input.evaluate(element=>element.blur());
+  await page.locator('#document-save').evaluate(element=>{element.focus();element.click();});
+  await expect.poll(()=>page.locator('#notice').textContent()).toContain('invalid focused edit');
+  expect(await page.evaluate(()=>window.documentCalls.filter(call=>call.name==='document_save').length)).toBe(1);
+  await expect(input).toHaveValue('');await input.focus();await input.press('Escape');await input.press('Control+s');
+  await expect.poll(()=>page.evaluate(()=>window.documentCalls.filter(call=>call.name==='document_save').length)).toBe(2);
 });
