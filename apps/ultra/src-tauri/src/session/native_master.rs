@@ -151,8 +151,12 @@ mod tests {
         }
         println!("{label}: expectation_env={:?} anchor={anchor:p}",std::env::var_os("ALIVE_MASTER_EXPECT_UNAVAILABLE"));
         let mut module=std::ptr::null_mut();
-        if anchor.is_null() || GetModuleHandleExW(4,anchor.cast(),&mut module)==0 || module.is_null() {
-            println!("{label}: stage=anchor_module error={}",std::io::Error::last_os_error());return;
+        if anchor.is_null() {
+            println!("{label}: stage=anchor_module reason=null_anchor direct_resolve={}",resolve(anchor).is_some());return;
+        }
+        if GetModuleHandleExW(4,anchor.cast(),&mut module)==0 || module.is_null() {
+            let error=std::io::Error::last_os_error();
+            println!("{label}: stage=anchor_module error={error} direct_resolve={}",resolve(anchor).is_some());return;
         }
         let mut path=[0u16;32768];let len=GetModuleFileNameW(module,path.as_mut_ptr(),path.len() as u32) as usize;
         println!("{label}: module={module:p} path={:?}",if len>0 && len<path.len(){String::from_utf16_lossy(&path[..len])}else{format!("unavailable: {}",std::io::Error::last_os_error())});
