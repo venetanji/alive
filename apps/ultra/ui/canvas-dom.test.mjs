@@ -954,6 +954,41 @@ test('close flush acknowledges only after the focused shared edit reaches its ow
   assert.equal(calls[ack].args.error,undefined);
   await p.dispose();
 });
+test('owner Save waits for a linked focused draft and its delayed native admission',async()=>{
+  let patch=new CanvasDocument({version:2,profile:'ultra-patcher-v2',nodes:[makeNode('number',1,0,0,{value:10}),
+    {...makeNode('patcher',3),patcher:{nodes:[makeNode('number',13,0,0,{value:10})],edges:[]}}],edges:[]}).document;
+  let revision=1,release;const calls=[],listeners=new Map();
+  const descriptor=label=>({shared:true,id:1,label,ownerLabel:'owner',title:'Shared',kind:'patch',viewPath:label==='child'?[3]:[],patch:structuredClone(patch),authoringRevision:revision,runtimeRevision:1,dirty:false});
+  const tauri=label=>({event:{listen:async(name,handler)=>{listeners.set(`${label}/${name}`,handler);return()=>{};}},webviewWindow:{getCurrentWebviewWindow:()=>({label})}});
+  const invokeOverride=label=>async(name,args,fallback)=>{
+    calls.push({label,name,args});
+    if(name==='document_current')return descriptor(label);
+    if(name==='document_commit'){
+      assert.equal(args.baseRevision,revision);await new Promise(resolve=>release=resolve);
+      patch=new CanvasDocument(args.patch).document;revision++;return{accepted:true,document:descriptor(label)};
+    }
+    if(name==='document_save'){
+      await listeners.get('child/document-flush-before-save')({payload:{owner:'owner',token:7}});
+      calls.push({name:'snapshot',patch:structuredClone(patch)});
+      await listeners.get('child/document-save-flush-released')({payload:{owner:'owner',token:7}});
+      return descriptor(label);
+    }
+    if(name==='document_save_flushed')return true;
+    if(name==='canvas_status')return{revision:1,active:true,nodes:[],console:[]};
+    return fallback(name,args);
+  };
+  const owner=await mount(true,{documentCurrent:descriptor('owner'),tauri:tauri('owner'),invokeOverride:invokeOverride('owner')});
+  const child=await mount(true,{documentCurrent:descriptor('child'),tauri:tauri('child'),invokeOverride:invokeOverride('child')});
+  await child.ids.get('lock-patch').fire('click');const input=child.all('objects').find(e=>e.dataset.parameter==='value');
+  child.document.activeElement=input;input.value='73';await input.fire('input');
+  const saving=owner.documents.action('save');await settle();assert.equal(typeof release,'function');
+  assert.equal(calls.some(call=>call.name==='snapshot'||call.name==='document_save_flushed'),false);
+  release();assert.equal(await saving,true);
+  const commit=calls.findIndex(call=>call.name==='document_commit'),ack=calls.findIndex(call=>call.name==='document_save_flushed'),snapshot=calls.findIndex(call=>call.name==='snapshot');
+  assert.ok(commit>=0&&commit<ack&&ack<snapshot);assert.equal(calls.filter(call=>call.name==='document_commit').length,1);
+  assert.equal(calls[snapshot].patch.nodes[1].patcher.nodes[0].params.value,73);assert.equal(revision,2);
+  await child.dispose();await owner.dispose();
+});
 test('close flush reports a focused invalid draft without admitting or acknowledging success',async()=>{
   const p=await mountHistoryControl();await p.ids.get('lock-patch').fire('click');
   const input=p.all('objects').find(e=>e.dataset.parameter==='value');p.document.activeElement=input;

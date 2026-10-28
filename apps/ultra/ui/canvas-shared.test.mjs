@@ -283,6 +283,31 @@ test('an acknowledged view blocks new authoring until every matching close barri
   child.cancelClose(second);assert.equal(child.getState().closing,false);
   child.move(4,200,200);await child.flush();assert.equal(host.patch.nodes[2].patcher.nodes[0].x,200);
 });
+test('Save preflight allows held device note release without stopping the patch',async()=>{
+  const {createDevicePlayer}=await import('./canvas-device-player.mjs');
+  const {host,owner}=await views({patch:{version:2,profile:'ultra-patcher-v2',nodes:[makeNode('poly_note',2)],edges:[]}});
+  const player=createDevicePlayer({send:note=>owner.deviceEvent(2,0,note),stop:()=>owner.stop()});
+  assert.equal(await player.press(60,'key:a'),true);
+  await owner.flushBeforeClose({requestLabel:'save/owner',token:1,purpose:'save'});
+  assert.throws(()=>owner.parameter(2,'voices',3),/clos/i);
+  assert.equal(await player.release('key:a'),true);await owner.flush();
+  const events=host.calls.filter(call=>call.name==='canvas_event');assert.deepEqual(events.map(call=>call.args.value),[[60,100],[60,0]]);
+  assert.equal(host.calls.filter(call=>call.name==='canvas_stop').length,0);
+  await owner.flushBeforeClose({requestLabel:'owner',token:2});
+  assert.equal(await owner.deviceEvent(2,0,[61,0]),false,'an overlapping genuine close keeps its veto');
+  owner.cancelClose({requestLabel:'owner',token:2});
+  owner.cancelClose({requestLabel:'save/owner',token:1});
+});
+test('a genuine close barrier retains the existing device release Stop fallback',async()=>{
+  const {createDevicePlayer}=await import('./canvas-device-player.mjs');
+  const {host,owner}=await views({patch:{version:2,profile:'ultra-patcher-v2',nodes:[makeNode('poly_note',2)],edges:[]}});
+  const player=createDevicePlayer({send:note=>owner.deviceEvent(2,0,note),stop:()=>owner.stop()});
+  assert.equal(await player.press(60,'key:a'),true);await owner.flushBeforeClose({requestLabel:'owner',token:2});
+  assert.equal(await player.release('key:a'),false);await owner.flush();
+  assert.deepEqual(host.calls.filter(call=>call.name==='canvas_event').map(call=>call.args.value),[[60,100]]);
+  assert.equal(host.calls.filter(call=>call.name==='canvas_stop').length,1);
+  owner.cancelClose({requestLabel:'owner',token:2});
+});
 
 test('a pending undo rejected by owner CAS cancels the close flush',async()=>{
   const {owner,child}=await views();child.parameter(4,'value',23);await child.flush();

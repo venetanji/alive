@@ -151,6 +151,39 @@ pub fn request_close_flush(app: &AppHandle, notice: documents::CloseNotice) {
     }
 }
 
+pub fn request_save_flush(app: &AppHandle, notice: &documents::SaveNotice) {
+    let payload = serde_json::json!({"owner":notice.owner,"token":notice.token});
+    for label in &notice.views {
+        let sent = app.get_webview_window(label).ok_or_else(|| "Editor window is unavailable".to_string())
+            .and_then(|target| target.emit_to(tauri::EventTarget::webview_window(label), "document-flush-before-save", &payload).map_err(|e| e.to_string()));
+        if sent.is_err() {
+            if let Ok(mut registry) = app.state::<Documents>().0.lock() {
+                let _ = registry.acknowledge_save(label, &notice.owner, notice.token, Some("Editor window is unavailable".into()));
+            }
+        }
+    }
+}
+
+pub fn release_save_flush(app: &AppHandle, notice: documents::SaveNotice) {
+    let payload = serde_json::json!({"owner":notice.owner,"token":notice.token});
+    for label in notice.views { let _ = app.emit_to(tauri::EventTarget::webview_window(label), "document-save-flush-released", &payload); }
+}
+
+#[tauri::command]
+pub fn document_save_flushed(window: WebviewWindow, state: tauri::State<Documents>, owner: String, token: u64, error: Option<String>) -> Result<(), String> {
+    let mut registry = state.0.lock().map_err(|_| "Document lock poisoned")?;
+    let document = registry.descriptor(window.label())?;
+    let accepted = u8::from(error.is_none());
+    registry.acknowledge_save(window.label(), &owner, token, error)?;
+    trace_document("save_ack", &document, token, accepted);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn document_save_barrier_active(window: WebviewWindow, state: tauri::State<Documents>, owner: String, token: u64) -> Result<bool, String> {
+    state.0.lock().map_err(|_| "Document lock poisoned")?.save_barrier_active(window.label(), &owner, token)
+}
+
 #[tauri::command]
 pub fn document_close_flushed(window: WebviewWindow, state: tauri::State<Documents>, request_label: String, token: u64, error: Option<String>) -> Result<bool, String> {
     let mut registry = state.0.lock().map_err(|_| "Document lock poisoned")?;
