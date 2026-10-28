@@ -64,7 +64,7 @@ int main() {
   assert(score.absolute_frame==score_before.absolute_frame && master.version==2 && master.applied_serial==master_before.applied_serial);
   master=master_before;
   assert(ultra_external_start());assert(alive_session_start());
-  float left[64]{},right[64]{};assert(ultra_external_render(1,left,right));assert(left[0]==0.125f && right[0]==0.125f);
+  float left[512]{},right[512]{};assert(ultra_external_render(1,left,right));assert(left[0]==0.125f && right[0]==0.125f);
   assert(set(1,1.,2)==ALIVE_MASTER_OK);assert(ultra_external_render(64,left,right));
   for(unsigned i=0;i<64;++i){const float expected=float(.25*(.5+.5*double(i+1)/64));assert(left[i]==expected&&right[i]==expected);}
   assert(snapshot(&score,&master)==ALIVE_MASTER_OK);
@@ -95,14 +95,17 @@ int main() {
   assert(snapshot(&score,&master)==ALIVE_MASTER_OK && master.current_gain==0.1);
   assert(left[0]==float(.25*0.1));
   ultra_audio_stop();assert(alive_session_reset());
+  config.length_frames=2048;
   uint64_t partition_serial=10000;
   for(unsigned partition:{1u,31u,32u,63u,64u,65u,127u,128u,256u,512u}){
     assert(alive_session_configure(&config));assert(set(1,0.5,++partition_serial)==ALIVE_MASTER_OK);
     assert(ultra_external_start());assert(alive_session_start());assert(ultra_external_render(1,left,right));
     assert(left[0]==0.125f && right[0]==0.125f);assert(set(1,1.,++partition_serial)==ALIVE_MASTER_OK);
-    for(unsigned at=0;at<64;){const unsigned n=std::min(partition,64-at);assert(ultra_external_render(n,left,right));
-      for(unsigned i=0;i<n;++i){const float expected=float(.25*(.5+.5*double(at+i+1)/64));assert(left[i]==expected&&right[i]==expected);}at+=n;
+    unsigned largest=0;
+    for(unsigned at=0;at<512;){const unsigned n=std::min(partition,512-at);largest=std::max(largest,n);assert(ultra_external_render(n,left,right));
+      for(unsigned i=0;i<n;++i){const unsigned frame=at+i;const double gain=frame<64?.5+.5*double(frame+1)/64:1.;const float expected=float(.25*gain);assert(left[i]==expected&&right[i]==expected);}at+=n;
     }
+    assert(largest==partition);
     ultra_audio_stop();assert(alive_session_reset());
     assert(alive_session_configure(&config));assert(set(1,0.7,++partition_serial)==ALIVE_MASTER_OK);
     assert(ultra_external_start());assert(alive_session_start());assert(set(1,0.1,++partition_serial)==ALIVE_MASTER_OK);
