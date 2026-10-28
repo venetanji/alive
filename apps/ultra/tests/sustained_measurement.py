@@ -4,8 +4,11 @@ The caller owns UI access, resource sampling, recorder supervision and cleanup.
 """
 from contextlib import contextmanager
 import math
-import sys
 import threading
+
+
+class ProcessDisappeared(RuntimeError):
+    """The driving thread has confirmed that the observed process exited."""
 
 
 class SustainedMeasurement:
@@ -15,10 +18,13 @@ class SustainedMeasurement:
         self.action_ordinal, self._depth = 0, 0
         self._thread = threading.get_ident()
         self._health = lambda: None
+        self._disappearance = None
 
     def _check(self):
         if threading.get_ident() != self._thread:
             raise RuntimeError('measurement_wrong_thread')
+        if self._disappearance is not None:
+            raise self._disappearance
         self._health()
 
     def _gap(self, reason):
@@ -29,6 +35,10 @@ class SustainedMeasurement:
         self._check()
         try:
             record, running, frames = read()
+        except ProcessDisappeared as error:
+            self._disappearance = error
+            self._gap('process_disappeared')
+            raise
         except Exception:
             self._gap('observation_failed')
             return None
@@ -94,13 +104,24 @@ class SustainedMeasurement:
         self._check()
         old = self._health
         self._health = health
+        failures = []
         try:
             yield
             self._check()
+        except BaseException as error:
+            failures.append(error)
         finally:
-            failed = sys.exception() is not None
             try:
                 cleanup()
-                if not failed: self._check()
+            except BaseException as error:
+                failures.append(error)
+            try:
+                health()
+            except BaseException as error:
+                failures.append(error)
             finally:
                 self._health = old
+        if len(failures) == 1:
+            raise failures[0]
+        if failures:
+            raise BaseExceptionGroup('measurement and cleanup failures', failures)

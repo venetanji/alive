@@ -75,10 +75,11 @@ class SustainedTests(unittest.TestCase):
     def test_failed_health_poll_propagates_and_cleanup_runs(self):
         cleaned = []
         def fail(): raise RuntimeError('audio_limit')
-        with self.assertRaisesRegex(RuntimeError, 'audio_limit'):
+        with self.assertRaises(BaseExceptionGroup) as failure:
             with self.measure.owned(cleanup=lambda: cleaned.append(True), health=fail):
                 self.observe(0)
         self.assertEqual(cleaned, [True])
+        self.assertEqual([str(e) for e in failure.exception.exceptions], ['audio_limit', 'audio_limit'])
 
     def test_missing_last_epoch_cannot_finalize(self):
         record = diagnostics(completed=[], oldest_retained_epoch=None)
@@ -135,3 +136,39 @@ class SustainedTests(unittest.TestCase):
             self.measure.finalize(lambda: (empty, 'false', '0'), 1, self.clock.sleep, 1)
         with self.assertRaisesRegex(TimeoutError, 'retirement'):
             self.measure.finalize(lambda: (None, None, None), 1, self.clock.sleep, 1)
+
+    def test_disappearance_is_fatal_even_if_later_observation_looks_valid(self):
+        from sustained_measurement import ProcessDisappeared
+        def gone(): raise ProcessDisappeared('process exited')
+        with self.assertRaisesRegex(ProcessDisappeared, 'process exited'):
+            self.measure.observe(gone)
+        with self.assertRaisesRegex(ProcessDisappeared, 'process exited'):
+            self.measure.finalize(lambda: (diagnostics(), 'false', '0'), 1, self.clock.sleep)
+
+    def test_transient_gap_can_recover_and_finalize(self):
+        self.measure.observe(lambda: (None, None, None))
+        result = self.measure.finalize(lambda: (diagnostics(), 'false', '0'), 1, self.clock.sleep)
+        self.assertTrue(result['complete'])
+
+    def test_body_cleanup_and_post_cleanup_health_errors_are_all_visible(self):
+        cleaned = []
+        def cleanup():
+            cleaned.append(True)
+            raise RuntimeError('cleanup failed')
+        def health():
+            if cleaned: raise RuntimeError('recorder limit')
+        with self.assertRaises(BaseExceptionGroup) as failure:
+            with self.measure.owned(cleanup, health):
+                raise ValueError('body failed')
+        self.assertEqual(cleaned, [True])
+        self.assertEqual([str(e) for e in failure.exception.exceptions],
+                         ['body failed', 'cleanup failed', 'recorder limit'])
+
+    def test_body_failure_and_post_cleanup_health_are_both_visible(self):
+        cleaned = []
+        def health():
+            if cleaned: raise RuntimeError('sampler limit')
+        with self.assertRaises(BaseExceptionGroup) as failure:
+            with self.measure.owned(lambda: cleaned.append(True), health):
+                raise ValueError('body failed')
+        self.assertEqual([str(e) for e in failure.exception.exceptions], ['body failed', 'sampler limit'])
