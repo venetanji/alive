@@ -103,6 +103,8 @@ def click(name, observer=None):
         image = Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
         image.savev(str(output/'native-action-failure.png'), 'png', [], [])
         raise AssertionError(name + ' is disabled')
+    if observer is not None:
+        observer('pre-focus', name, None)
     Atspi.Component.grab_focus(control)
     rect = Atspi.Component.get_extents(control, Atspi.CoordType.SCREEN)
     assert rect.width > 0 and rect.height > 0, name
@@ -115,6 +117,8 @@ def click(name, observer=None):
     if observer is not None:
         observer('queued', name, rect)
     time.sleep(.15)
+    if observer is not None:
+        observer('settled', name, rect)
 
 
 def text(name, value):

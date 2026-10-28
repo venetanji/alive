@@ -283,23 +283,43 @@ def observe_replace_input(phase, name, rect):
     """Observe the original input batch; never retry, refocus or move its target."""
     started = time.monotonic()
     row = {'action': 'chooser input ' + phase, 'monotonic': started, 'name': name,
-           'scope': windows.scope, 'rect': [rect.x, rect.y, rect.width, rect.height],
-           'point': [rect.x + rect.width // 2, rect.y + rect.height // 2]}
+           'scope': windows.scope}
+    if phase == 'queued':
+        row.update(motions=1, presses=1, releases=1)
+    if rect is not None:
+        row.update(rect=[rect.x, rect.y, rect.width, rect.height],
+                   point=[rect.x + rect.width // 2, rect.y + rect.height // 2])
     try:
+        control = ui.find(name)
+        current = Atspi.Component.get_extents(control, Atspi.CoordType.SCREEN)
+        row['current_rect'] = [current.x, current.y, current.width, current.height]
+        states = control.get_state_set()
+        row['showing'] = states.contains(Atspi.StateType.SHOWING)
+        row['visible'] = states.contains(Atspi.StateType.VISIBLE)
         if phase == 'before':
             with native_observation_errors() as errors:
                 row['x_errors'] = errors
                 row['hit_path'] = native_hit_path(*row['point'])
             row['windows'] = [native_window_record(window) for window in row['hit_path']]
-        else:
-            # Reached only after the original three XTest assertions and flush.
-            row.update(motions=1, presses=1, releases=1)
+            frame = next(f for f in windows.app_frames() if f.get_name().removeprefix('* ') == MAIN)
+            node = next(item for item in ui.walk(frame) if item.get_role_name() == 'document web')
+            path = []
+            for _ in range(32):
+                path.append({'name': node.get_name()[:256], 'role': node.get_role_name()})
+                child = Atspi.Component.get_accessible_at_point(node, *row['point'], Atspi.CoordType.SCREEN)
+                if child is None or child == node:
+                    break
+                node = child
+            row['accessible_hit_path'] = path
     except Exception as error:
         row['observation_error'] = repr(error)
     row['observation_seconds'] = time.monotonic() - started
     native_inputs.append(row)
-    if phase == 'queued':
-        (ui.output / 'native-inputs.json').write_text(json.dumps(native_inputs, indent=2))
+    if phase in ('queued', 'settled'):
+        try:
+            (ui.output / 'native-inputs.json').write_text(json.dumps(native_inputs, indent=2))
+        except Exception as error:
+            print('Chooser input observation error:', repr(error), flush=True)
 
 
 def isolate_editor_observation(observe):
