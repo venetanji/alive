@@ -138,13 +138,20 @@ export function createNodeView(node,{doc,select,dragStart,edit,portClick,portDow
     const input=make('input',node.type==='gain'?'gain-input':node.type==='slider'?'slider-input':'number-input');input.type=ranged?'range':'number';
     const p=s.params.value;input.min=p.min;input.max=p.max;input.step=p.integer?'1':'any';input.value=node.params.value;input.dataset.parameter='value';
     input.setAttribute('aria-label',`${s.name} value, object ${node.id}`);
+    input.commitDraft=()=>{
+      if(!dirty)return true;
+      const value=input.value===''?NaN:Number(input.value),{min,max}=bounds();
+      if(!Number.isFinite(value)||value<min||value>max)return false;
+      setValue(value);return !dirty;
+    };
+    input.cancelDraft=()=>{dirty=false;input.value=String(displayedValue);};
     input.addEventListener('input',()=>{if(!ranged){dirty=true;return;}if(isLocked)setValue(Number(input.value),!keyContinuous);});
-    input.addEventListener('change',()=>{if(canOperate({})||!input.readOnly)setValue(Number(input.value));});
+    input.addEventListener('change',()=>{if(canOperate({})||!input.readOnly){if(!dirty)dirty=true;if(!input.commitDraft())input.focus();}});
     input.addEventListener('keydown',e=>{
+      if(e.key==='Escape'&&dirty){e.preventDefault();e.stopPropagation();input.cancelDraft();return;}
       if(!canOperate(e)&&input.readOnly){if(e.key!=='Tab')e.preventDefault();return;}
       if(e.key==='Tab'||e.key==='Enter'){
-        if(dirty)setValue(input.value===''?NaN:Number(input.value));
-        if(dirty){if(e.key==='Enter')e.preventDefault();return;}
+        if(!input.commitDraft()){e.preventDefault();return;}
         if(['flonum','number_int'].includes(node.type)&&e.key==='Tab')tab(node.id);
         if(e.key==='Enter'){e.preventDefault();input.select();}return;
       }
@@ -155,7 +162,7 @@ export function createNodeView(node,{doc,select,dragStart,edit,portClick,portDow
       }
     });
     input.addEventListener('keyup',()=>{keyContinuous=false;});
-    input.addEventListener('blur',()=>{if(dirty)setValue(input.value===''?NaN:Number(input.value));finishControl();});
+    input.addEventListener('blur',()=>{if(!input.commitDraft()){input.focus();return;}finishControl();});
     inputs.set('value',input);body.append(input);
     if(node.type==='gain'){level=make('span','gain-value',String(node.params.value));body.append(level);}
     if(node.type==='slider'){level=make('span','slider-value',String(node.params.value));body.append(level);}

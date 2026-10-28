@@ -384,7 +384,7 @@ export function mountCanvas({document:doc=globalThis.document,window:win=globalT
           fields.set(key,input);area.append(label);
         }
         area.append(make('p','panel-note',helper?'This annotation is part of the help layout. Reference text comes from the local Max installation.':n.type==='message_box'?'Text edits replace this message silently. Incoming messages change the live display; saved text stays here.':isArithmetic(n.type)?'Numeric mode is structural: unlock to change it and reset this runtime. The stored right operand updates live.':'Parameters update live. Object text and connection edits stop timers and clear notes.'));
-        appearanceInspector=mountAppearanceFields({doc,area,node:n,change:guard((key,value)=>controller.style(n.id,key,value)),reset:guard(()=>controller.style(n.id,null))});
+        appearanceInspector=mountAppearanceFields({doc,area,node:n,change:(key,value)=>{try{controller.style(n.id,key,value);return true;}catch(error){controller.notice(error);return false;}},reset:guard(()=>controller.style(n.id,null))});
         const b=make('button','panel-action',helper?'Reference':`Help for ${spec.name}`);b.addEventListener('click',guard(()=>helper?helpView.openReference(helpView.object):documents.openHelp(`help:${n.type}`)));area.append(b);
       } else if(selection?.kind==='edge') {
         const edge=state.patch.edges[selection.index];if(edge)area.append(make('h2','','Patch cord'),make('p','',`Object ${edge.from} outlet ${edge.outlet} to object ${edge.to} inlet ${edge.inlet}. Fan-out follows saved cable order.`));
@@ -423,7 +423,24 @@ export function mountCanvas({document:doc=globalThis.document,window:win=globalT
     }
     area.append(make('p','panel-note',s.help),make('p','panel-note','Original Ultra help. Similar names do not imply Max semantics. Native observations summarize a node; they are not a scope or message history.'));
   }
+  let capturingRender=false;
   function render(state) {
+    const active=doc.activeElement,container=$('objects');
+    let ancestor=active;while(ancestor&&ancestor!==container)ancestor=ancestor.parentElement;
+    const rebuild=state.patch.nodes.length!==container.children.length||state.patch.nodes.some((node,index)=>{
+      const view=views.get(node.id),configuration=node.type==='help_helper'?JSON.stringify(node.params):nodeConfiguration(node);
+      return !view||view.type!==node.type||view.configuration!==configuration||container.children[index]!==view.element;
+    });
+    let inspectorAncestor=active;while(inspectorAncestor&&inspectorAncestor!==$('inspector'))inspectorAncestor=inspectorAncestor.parentElement;
+    let deviceAncestor=active;while(deviceAncestor&&deviceAncestor!==$('instrument-controls'))deviceAncestor=deviceAncestor.parentElement;
+    const inspected=currentNode(),nextInspectorKey=selection?.kind==='edge'?`edge/${selection.index}`:inspected?`${inspected.id}/${inspected.type}/${inspected.params.numericmode??''}/${selected.size}`:'none';
+    const replacesFocused=ancestor===container&&rebuild||inspectorAncestor===$('inspector')&&nextInspectorKey!==inspectorKey||deviceAncestor===$('instrument-controls')&&devicePanel.wouldRebuild(state);
+    if(!capturingRender&&replacesFocused&&active?.commitDraft){
+      capturingRender=true;
+      try{if(active.commitDraft()!==false)render(controller.getState());}
+      finally{capturingRender=false;}
+      return;
+    }
     documents?.update();
     helpView.update(state);
     renderPatcherPath(state);
@@ -456,7 +473,7 @@ export function mountCanvas({document:doc=globalThis.document,window:win=globalT
       }
       const view=views.get(node.id);view.update(node,state,{selected:selected.has(node.id),locked,pending,moving:!!drag&&selected.has(node.id),reference:helpView.reference,object:helpView.object});applyNodeAppearance(view,node,doc);children.push(view.element);
     }
-    const container=$('objects');if(container.children.length!==children.length||children.some((e,i)=>container.children[i]!==e))container.replaceChildren(...children);
+    if(container.children.length!==children.length||children.some((e,i)=>container.children[i]!==e))container.replaceChildren(...children);
     const bounds=cableBounds(state.patch.edges);
     const width=Math.max(760,(bounds?.right??0)+35,...state.patch.nodes.map(n=>n.x+Math.max(350,n.style?.width??0))),height=Math.max(740,(bounds?.bottom??0)+35,...state.patch.nodes.map(n=>n.y+Math.max(160,n.style?.height??0)));
     $('canvas').style.width=`${width}px`;$('canvas').style.height=`${height}px`;$('canvas').style.transform=`translate(${panX}px, ${panY}px) scale(${zoom})`;
@@ -565,7 +582,7 @@ export function mountCanvas({document:doc=globalThis.document,window:win=globalT
     if($('patch-dialog').open||documents?.isOpen())return;
     if(e.key==='Escape'&&helpView.dismiss()){e.preventDefault();e.stopPropagation();return;}
     if(e.target?.closest?.('#help-reference-pane, #help-reference-menu'))return;
-    if(entry.isOpen()){if(e.key==='Escape'){e.preventDefault();entry.close();}return;}
+    if(entry.isOpen()&&!((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s')){if(e.key==='Escape'){e.preventDefault();entry.close();}return;}
     if(e.key==='Escape'){e.preventDefault();for(const view of views.values())view.cancelInteraction?.();cancelWire();closeMenus();releaseNavigation();render(controller.getState());return controller.stop();}
     const command=e.ctrlKey||e.metaKey,key=e.key.toLowerCase();
     if(command&&key==='s'){e.preventDefault();return documents.action(e.shiftKey?'save-as':'save');}
@@ -628,8 +645,11 @@ export function mountCanvas({document:doc=globalThis.document,window:win=globalT
     }
     controller.adoptDescriptor(descriptor);
   }
-  documents=mountDocuments({doc,win,invoke,getPatch:()=>controller.getState().document,adopt:adoptDocument,beforeSave:()=>controller.flush(),
-    beforeClose:request=>controller.flushBeforeClose?.(request)??controller.flush(),onCloseCancelled:request=>controller.cancelClose?.(request),
+  function captureFocusedDraft(){
+    if((entry.isOpen()?entry.commitDraft():doc.activeElement?.commitDraft?.())===false)throw Error('Finish or cancel the invalid focused edit before saving or closing.');
+  }
+  documents=mountDocuments({doc,win,invoke,getPatch:()=>controller.getState().document,adopt:adoptDocument,beforeSave:()=>{captureFocusedDraft();return controller.flush();},
+    beforeClose:request=>{captureFocusedDraft();return controller.flushBeforeClose?.(request)??controller.flush();},onCloseCancelled:request=>controller.cancelClose?.(request),
     onDescriptor:descriptor=>controller.acceptDescriptor?.(descriptor),onReveal:acceptReveal,
     notice:error=>controller.notice(error),inspect:(source,name)=>{dialog('open');$('patch-json').value=source;return maxDialog.inspect(source,name);}});
   $('object-profile-note').textContent=`${Object.keys(OBJECTS).length} supported objects. Names and arguments belong to Ultra's bounded profile.`;
