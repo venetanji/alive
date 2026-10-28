@@ -6,6 +6,8 @@ export function createAliveModel(){
   let current=null,draft=null;
   const clone=value=>structuredClone(value);
   function fresh(snapshot){
+    // Once a stream supplies these fields, an older mock cannot downgrade it.
+    if(current)for(const key of ['master','snapshotSequence','preparationRevision'])if(current[key]!==undefined&&snapshot[key]===undefined)return false;
     // Older mock snapshots may omit Master; present DTOs must be complete.
     if(Object.hasOwn(snapshot,'master'))validateMaster(snapshot.master);
     for(const key of ['generation','draftRevision'])if(snapshot[key]!==undefined&&(!Number.isSafeInteger(snapshot[key])||snapshot[key]<0))throw Error('Invalid desktop revision.');

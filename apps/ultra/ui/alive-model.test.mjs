@@ -6,6 +6,20 @@ const document=()=>({format:'alive-session-v2',title:'Test',tempo:120,lengthBeat
 const snapshot=(doc=document())=>({generation:1,document:doc,devices:[],state:{position:0,playing:1,tracks:[{effective:[700],owned:[1]}]}});
 const master=()=>({gain:.5,acceptedSerial:'9007199254740994',available:true,unavailableReason:null,observation:{targetGain:.25,currentGain:.3,peakLeft:.8,peakRight:1.2,clipMask:2,appliedSerial:'9007199254740993',appliedFrame:'9007199254740995',observationStartFrame:'9007199254740995',observationEndFrame:'9007199254741059'},observationStale:false});
 
+for(const method of ['accept','applied'])for(const missing of ['master','snapshotSequence','preparationRevision']){
+  test(`${method} refuses a delayed response missing established ${missing}`,()=>{
+    const model=createAliveModel();
+    assert.equal(model.accept(snapshot()),true); // Legacy-only streams remain usable.
+    const current={...snapshot(),draftRevision:1,preparationRevision:'20',snapshotSequence:'20',master:master()};
+    assert.equal(model.accept(current),true);model.edit(d=>{d.tempo=140;});
+    const late=structuredClone(current);delete late[missing];late.document.tempo=80;
+    assert.equal(model[method](late),false);
+    assert.equal(model.snapshot(),current);assert.equal(model.document().tempo,140);assert.equal(model.pending(),true);assert.deepEqual(model.snapshot().master,current.master);
+    const next=structuredClone(current);next.snapshotSequence='21';next.master.gain=.75;
+    assert.equal(model.accept(next),true);assert.equal(model.snapshot().master.gain,.75);assert.equal(model.document().tempo,140);
+  });
+}
+
 test('malformed Master identities are rejected before changing current or draft',()=>{
   const model=createAliveModel(),initial={...snapshot(),draftRevision:1,snapshotSequence:'1',master:master()};
   model.accept(initial);model.edit(d=>{d.tempo=140;});
