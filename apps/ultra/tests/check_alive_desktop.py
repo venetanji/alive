@@ -341,7 +341,7 @@ def isolate_editor_observation(observe):
 
 
 @isolate_editor_observation
-def observe_editor_input(phase, name, rect, control):
+def observe_editor_input(phase, name, rect, control=None):
     """Buffer one original activation's receipts without changing its input."""
     global editor_observation
     if phase == 'before':
