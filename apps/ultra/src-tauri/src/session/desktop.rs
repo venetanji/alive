@@ -1012,6 +1012,27 @@ mod tests {
         unsafe{native::alive_session_reset();for slot in 0..16{crate::ultra_canvas_close_document(slot);}}
     }
     #[test]
+    fn master_queue_full_preserves_owner_and_allows_retry() {
+        if super::super::native_master::fresh_process("session::desktop::tests::master_queue_full_preserves_owner_and_allows_retry"){return;}
+        let _native_guard=crate::tests::NATIVE_FFI_TEST_LOCK.lock().unwrap();
+        let mut c=musical_control();let original=c.host.prepared.clone().unwrap();
+        c.accepted_serial=c.host.install(original).unwrap();let accepted=c.accepted_serial;
+        let before=c.host.prepared.as_ref().unwrap().saved.clone();let mut draft=before.score.clone();draft.legacy_mut().unwrap().tempo=130.;
+        c.edit(draft,"Pending tempo",7,0).unwrap();let draft=c.draft.clone();let revision=c.draft_revision;let history=serde_json::to_value(c.history.view()).unwrap();
+        unsafe{assert_eq!(native::ultra_external_start(),1);}
+        let capability=native::master_capability().unwrap();
+        for index in 0..64 {let serial=super::super::native_master::next_serial().unwrap();if index==0{assert_eq!(serial,accepted+2);}assert_eq!(unsafe{(capability.set)(1,1.,serial)},1);}
+        let error=c.master_gain("main",7,0.5).unwrap_err();assert_eq!(error.code,"FULL");
+        let wire=serde_json::to_value(&error).unwrap();assert_eq!(wire["code"],"FULL");assert!(wire["message"].as_str().is_some_and(|message|!message.is_empty()));
+        assert!(matches!(c.master_reset("main",7),Err(MasterError{code:"FULL",..})));
+        assert_eq!(c.accepted_serial,accepted);assert!(!c.dirty);assert_eq!(c.host.prepared.as_ref().unwrap().saved,before);
+        assert_eq!(c.draft,draft);assert_eq!(c.draft_revision,revision);assert_eq!(serde_json::to_value(c.history.view()).unwrap(),history);
+        unsafe{native::ultra_audio_stop();}
+        assert!(c.master_gain("main",7,0.5).unwrap().changed);assert!(c.accepted_serial>accepted);assert!(c.dirty);assert_eq!(c.draft,draft);
+        assert_eq!(c.host.prepared.as_ref().unwrap().saved.wire,SaveWire::V5);
+        unsafe{native::alive_session_reset();for slot in 0..16{crate::ultra_canvas_close_document(slot);}}
+    }
+    #[test]
     fn master_failed_rollback_does_not_claim_receipt() {
         if super::super::native_master::fresh_process("session::desktop::tests::master_failed_rollback_does_not_claim_receipt"){return;}
         let _native_guard=crate::tests::NATIVE_FFI_TEST_LOCK.lock().unwrap();
