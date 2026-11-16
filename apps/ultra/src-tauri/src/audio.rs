@@ -9,6 +9,13 @@ use std::{
 #[path = "audio_epoch.rs"]
 mod epoch;
 use epoch::*;
+#[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+#[path = "audio_attribution.rs"]
+mod attribution;
+#[cfg(all(feature = "callback-attribution", feature = "telemetry-disabled"))]
+compile_error!("callback-attribution requires the existing wall telemetry");
+#[cfg(all(feature = "callback-attribution", not(target_os = "linux")))]
+compile_error!("callback-attribution is a private Linux diagnostic");
 
 const RATE: u32 = 48_000;
 const BLOCK: usize = 1024;
@@ -403,10 +410,14 @@ impl Drop for Driver {
 }
 fn source_id() -> String {
     use sha2::{Digest, Sha256};
+    #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+    let source = concat!(include_str!("audio.rs"), include_str!("audio_epoch.rs"), include_str!("audio_attribution.rs"), "callback-attribution=enabled");
+    #[cfg(not(all(feature = "callback-attribution", target_os = "linux")))]
+    let source = concat!(include_str!("audio.rs"), include_str!("audio_epoch.rs"));
     format!(
         "{:x}",
         Sha256::digest(
-            concat!(include_str!("audio.rs"), include_str!("audio_epoch.rs")).as_bytes()
+            source.as_bytes()
         )
     )
 }
@@ -500,12 +511,29 @@ fn measured_fill<T: cpal::SizedSample + cpal::FromSample<f32>>(
     render: impl FnMut(u32, *mut f32, *mut f32) -> i32,
     mut clock: impl FnMut() -> u64,
 ) {
+    #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+    let (renders_before, failures_before, silenced_before) = (local.v[RENDERS], local.v[RENDER_FAILURE], local.v[SILENCED]);
+    #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+    let cpu_before = metrics.attribution.as_ref().and_then(|_| attribution::cpu_ns());
     let start = clock();
     fill(data, metrics, local, left, right, render);
     let end = clock();
+    #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+    let cpu_after = metrics.attribution.as_ref().and_then(|_| attribution::cpu_ns());
     let valid = data.len() % 2 == 0 && data.len() / 2 <= MAX_CALLBACK;
     let (duration, util) = local.finish(start, end, valid.then_some((data.len() / 2) as u64), RATE);
     metrics.publish(local, duration, util);
+    #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+    if let Some(context) = &metrics.attribution {
+        context.store.observe(attribution::Sample {
+            epoch: context.epoch, ordinal: local.v[ENTER],
+            frames: valid.then_some((data.len() / 2) as u64), rate: RATE,
+            wall_start: start, wall_end: end, cpu_before, cpu_after,
+            render_calls: local.v[RENDERS].saturating_sub(renders_before),
+            native_render_failures: local.v[RENDER_FAILURE].saturating_sub(failures_before),
+            silenced: local.v[SILENCED] != silenced_before,
+        }, attribution::tid);
+    }
 }
 fn clean(sample: f32) -> f32 {
     if sample.is_finite() {
@@ -523,7 +551,10 @@ fn build<T: cpal::SizedSample + cpal::FromSample<f32>>(
     let mut left = [0.; BLOCK];
     let mut right = [0.; BLOCK];
     let mut local = Numeric::default();
+    #[cfg(not(all(feature = "callback-attribution", target_os = "linux")))]
     let clock = Instant::now();
+    #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+    let clock = metrics.attribution.as_ref().map_or_else(Instant::now, |context| context.origin());
     let _ = clock.elapsed();
     device.build_output_stream(
         config,
