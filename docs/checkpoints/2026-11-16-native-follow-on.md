@@ -110,7 +110,22 @@ and 48 kHz. Its wrapper then fails on an observation after the intended Quit;
 a separately reviewed adapter correction preserves early-disappearance errors.
 The second attempt stops at the existing Audio details native input guard
 before retirement. Both retain raw failures and clean owned-process teardown.
-Timing attribution and a complete two-process retirement run remain open.
+The third attempt completes the unchanged two-process journey in 498.5 seconds,
+with raw wrapper and runner exits zero, normal Quit in both processes, final
+inactive/quiescent epochs and no tracked survivors. Frozen-input postflight,
+policy-session join and private-runtime removal pass. Initial retirement records
+29,820 callbacks, three overruns and an 11,730,011 ns maximum; reopened retirement
+records 3,661 callbacks, two overruns and a 13,606,597 ns maximum. Both retain
+512-frame buffers at 48 kHz. These five overruns leave timing acceptance open.
+
+The run credits only 15.485915 and 1.032091 proven-playing seconds respectively;
+the complete journey does not satisfy the 1,800-second endurance gate. A separate
+read-only scheduler sampler observes one identified `pw_out` worker in each
+process using normal scheduling (policy 0, realtime priority 0). Its sampled
+metadata and explicit coverage gaps cannot attribute individual overruns.
+Private evidence is under `pr13-20261116/timing-cleanup-release-da07362-opt-safe-r3`
+and `pr13-20261116/timing-r3-coordinator`. A private, default-off CPU/event
+diagnostic is being prepared; it does not change the accepted build or budgets.
 
 Original Analog initialization/control authority, all ten publication stages,
 endurance and the actual Alive native-device journey remain open. The
