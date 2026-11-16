@@ -1,6 +1,111 @@
 import {test,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {ordinaryPanelPage} from './live-ordinary-panel-helper.mjs';
+import {ordinaryPanelPage,ordinaryCanvasPage} from './live-ordinary-panel-helper.mjs';
+
+async function hitCenter(page,target){
+  await expect(target).toBeInViewport({ratio:.99});
+  const box=await target.boundingBox();
+  const point={x:box.x+box.width/2,y:box.y+box.height/2};
+  expect(await target.evaluate((element,point)=>element.contains(document.elementFromPoint(point.x,point.y)),point)).toBe(true);
+  return point;
+}
+
+async function wheelPanelTo(page,target,{item=false}={}){
+  const viewport=page.locator('#instrument-controls .presentation-viewport');
+  const visible=await viewport.boundingBox(),outer=item?await page.locator('#instrument-controls .presentation-item').evaluate(element=>{
+    const rect=element.getBoundingClientRect();return{x:rect.x,y:rect.y,height:element.clientHeight};
+  }):visible;
+  const box=await target.boundingBox();
+  const dx=box.x<visible.x?box.x-visible.x:Math.max(0,box.x+box.width-visible.x-visible.width);
+  const dy=box.y<outer.y?box.y-outer.y:Math.max(0,Math.ceil(box.y+box.height-outer.y-outer.height));
+  await page.mouse.move(visible.x+visible.width/2,visible.y+visible.height/2);
+  await page.mouse.wheel(dx,0);
+  if(dy)await page.mouse.wheel(0,dy);
+  await expect(target).toBeInViewport({ratio:.99});
+}
+
+for(const viewport of [{width:800,height:600},{width:1280,height:800},{width:1440,height:900}]){
+  test(`ordinary installed panel remains reachable at ${viewport.width}x${viewport.height}`,async({page},testInfo)=>{
+    await page.setViewportSize(viewport);
+    await ordinaryCanvasPage(page,{writable:false});
+    await page.locator('#show-instrument').click();
+    const controls=page.locator('#instrument-controls'),noise=controls.getByRole('button',{name:'Noise',exact:true});
+    await expect(noise).toBeEnabled();
+    const before=await page.evaluate(()=>{
+      window.reachablePanel=document.querySelector('#instrument-controls .live-device-view');
+      return owner.patch;
+    });
+    const geometry=await page.evaluate(()=>Object.fromEntries(['#instrument-panel','.presentation-viewport','.presentation-surface','.presentation-item','.live-device-view'].map(selector=>{
+      const element=document.querySelector(selector),rect=element.getBoundingClientRect(),style=getComputedStyle(element);
+      return[selector,{x:rect.x,y:rect.y,width:rect.width,height:rect.height,clientWidth:element.clientWidth,clientHeight:element.clientHeight,
+        scrollWidth:element.scrollWidth,scrollHeight:element.scrollHeight,overflowX:style.overflowX,overflowY:style.overflowY}];
+    })));
+    expect(geometry['.presentation-surface']).toMatchObject({width:1100,height:220});
+    expect(geometry['.presentation-viewport'].scrollWidth).toBeGreaterThan(geometry['.presentation-viewport'].clientWidth);
+    expect(geometry['.presentation-viewport'].overflowX).toBe('auto');
+    expect(geometry['#instrument-panel'].overflowY).toBe('auto');
+    await testInfo.attach('initial-panel',{body:await page.screenshot(),contentType:'image/png'});
+
+    // Wheel the existing viewport before hit testing; locator.click() alone could auto-scroll a clipped target.
+    const rate=controls.getByRole('button',{name:'Show Rate details',exact:true}),module=rate.locator('..');
+    await expect(controls.getByRole('button',{name:'Legato',exact:true})).not.toBeInViewport();
+    await wheelPanelTo(page,module);
+    const legato=controls.getByRole('button',{name:'Legato',exact:true});
+    await expect(legato).toBeDisabled();await hitCenter(page,legato);
+    await hitCenter(page,module);
+    const moduleBox=await module.boundingBox();
+    await page.mouse.click(moduleBox.x+moduleBox.width-4,moduleBox.y+4);
+    await expect(rate).toHaveAttribute('aria-pressed','true');
+    await rate.focus();await page.keyboard.press('Space');await expect(rate).toBeFocused();
+    await expect(rate).toBeInViewport({ratio:.99});
+    await testInfo.attach('rightmost-module',{body:await page.screenshot(),contentType:'image/png'});
+
+    const mpe=controls.getByRole('radio',{name:'MPE',exact:true});
+    await wheelPanelTo(page,mpe);const mpePoint=await hitCenter(page,mpe);
+    await page.mouse.click(mpePoint.x,mpePoint.y);await expect(mpe).toHaveAttribute('aria-checked','true');
+    const bend=controls.getByRole('spinbutton',{name:'PerNotePitchBendRange',exact:true});
+    await expect(bend).toBeDisabled();
+    expect(await page.evaluate(()=>owner.patch)).toEqual(before);
+    expect(await page.evaluate(()=>owner.calls.filter(call=>call.name==='document_commit').length)).toBe(0);
+
+    await wheelPanelTo(page,noise);await hitCenter(page,noise);await noise.click();
+    await expect.poll(()=>page.evaluate(()=>owner.history.length)).toBe(1);
+    await expect(noise).toBeEnabled();await expect(noise).toHaveAttribute('aria-pressed','true');
+    const accepted=structuredClone(before);accepted.nodes[0].params.state.values[24]=1;
+    expect(await page.evaluate(()=>owner.patch)).toEqual(accepted);
+
+    // Unsupported numeric controls cannot author invalid text; a rejected Boolean edit is the retained draft available here.
+    await page.evaluate(()=>{owner.hook=name=>name==='document_commit'?Promise.reject(Error('reachability draft rejection')):undefined;});
+    await noise.click();
+    const cancel=controls.getByRole('button',{name:'Cancel draft',exact:true});
+    await expect(cancel).toBeVisible();await expect(noise).toHaveAttribute('aria-pressed','false');
+    await page.locator('#show-instrument').click();await expect(page.locator('#instrument-panel')).toBeHidden();
+    await page.locator('#show-instrument').click();
+    await expect(cancel).toBeVisible();await expect(noise).toHaveAttribute('aria-pressed','false');
+    await expect(mpe).toHaveAttribute('aria-checked','true');
+    expect(await page.evaluate(()=>document.querySelector('#instrument-controls .live-device-view')===reachablePanel)).toBe(true);
+    expect(await page.evaluate(()=>owner.patch)).toEqual(accepted);
+    await wheelPanelTo(page,cancel,{item:true});await hitCenter(page,cancel);
+    expect(await controls.locator('.presentation-item').evaluate(element=>element.scrollTop)).toBeGreaterThan(0);
+    await testInfo.attach('restored-rejected-draft',{body:await page.screenshot(),contentType:'image/png'});
+    await cancel.click();
+    await expect(cancel).toBeHidden();await expect(noise).toHaveAttribute('aria-pressed','true');
+
+    const sidebar=page.locator('#instrument-panel'),action=page.locator('#instrument-package');
+    const sidebarBox=await sidebar.boundingBox();
+    await page.mouse.move(sidebarBox.x+sidebarBox.width-5,sidebarBox.y+sidebarBox.height/2);
+    await page.mouse.wheel(0,geometry['#instrument-panel'].scrollHeight);
+    await hitCenter(page,action);await action.focus();await expect(action).toBeFocused();
+    await action.click({trial:true});
+    const final=await page.evaluate(()=>({sameMount:document.querySelector('#instrument-controls .live-device-view')===reachablePanel,
+      patch:owner.patch,commits:owner.calls.filter(call=>call.name==='document_commit').length,history:owner.history.length,
+      sidebarScroll:document.querySelector('#instrument-panel').scrollTop,panelScroll:document.querySelector('.presentation-viewport').scrollLeft}));
+    expect(final).toMatchObject({sameMount:true,patch:accepted,commits:2,history:1});
+    if(viewport.height===600)expect(final.sidebarScroll).toBeGreaterThan(0);
+    await testInfo.attach('bottom-sidebar-action',{body:await page.screenshot(),contentType:'image/png'});
+    await testInfo.attach('reachability-measurements',{body:JSON.stringify({viewport,geometry,final},null,2),contentType:'application/json'});
+  });
+}
 
 test('combined installed panel resources retain the exact source resource pair',async({page})=>{
   test.skip(!process.env.ALIVE_RESOURCE_PACK_FIXTURES,'Requires private qualified installed resource pack fixtures.');
