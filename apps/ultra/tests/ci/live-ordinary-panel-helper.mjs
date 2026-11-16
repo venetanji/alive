@@ -88,25 +88,40 @@ export async function ordinaryPanelPage(page,options={}){
 
 
 // One boot-time owner backs the actual canvas, its panel, and native event bridge.
-export async function ordinaryCanvasPage(page,{writable=true}={}){
+export async function ordinaryCanvasPage(page,{writable=true,twoSources=false}={}){
   await routeResources(page,{writable});
-  await page.addInitScript(()=>{
-    const listeners=new Map(),calls=[],history=[];let patch,revision=1,gate=null,previews=[];
+  await page.addInitScript(({twoSources})=>{
+    const listeners=new Map(),calls=[],history=[],saved=[];let patch,revision=1,gate=null,previews=[];
     const ready=(async()=>{
       const {analogDescriptors,analogIdentity}=await import('/live-profiles/analog/facts.mjs');
       const {version,profile,dllSha256,guiSha256,graphicsSha256}=analogIdentity;
       const state={version,profile,dllSha256,guiSha256,graphicsSha256,values:analogDescriptors.map(row=>row.min)};state.values[194]=12.1;
       patch={version:2,profile:'ultra-patcher-v2',presentation:{version:1,openOnLoad:true,size:{width:1100,height:220},items:[{id:'analog',kind:'livePanel',target:{node:7,profile},included:true,visible:true,rect:{x:0,y:0,width:1100,height:220},style:{accent:'default'}}]},nodes:[{id:7,type:'live_device',x:0,y:0,params:{device:'Analog',state}}],edges:[]};
+      if(twoSources){
+        const second=structuredClone(patch.nodes[0]);second.id=8;second.x=260;patch.nodes.push(second);
+        const item=structuredClone(patch.presentation.items[0]);item.id='analog-second';item.target.node=8;item.rect.y=220;
+        patch.presentation.items.push(item);patch.presentation.size.height=440;
+        patch.nodes.push({id:9,type:'patcher',x:0,y:140,params:{name:'child'},patcher:{presentation:null,nodes:[],edges:[]}});
+      }
       return analogDescriptors;
     })();
     const descriptor=()=>({shared:true,id:1,label:'ordinary-panel-test',ownerLabel:'ordinary-panel-test',title:'Analog.ultra',kind:'patch',viewPath:[],patch:structuredClone(patch),runtimeRevision:10,authoringRevision:revision,descriptorRevision:revision,dirty:false,parameterPreviews:previews});
-    window.owner={calls,history,hook:null,get patch(){return structuredClone(patch);},hold(){let release;gate=new Promise(resolve=>{release=resolve;});return release;},emit(name,payload){return listeners.get(name)?.({payload});},setPreviews(value){previews=value;return listeners.get('document-changed')?.({payload:descriptor()});}};
+    window.owner={calls,history,saved,hook:null,get patch(){return structuredClone(patch);},get descriptor(){return descriptor();},
+      hold({reject=false}={}){let release;gate=new Promise((resolve,fail)=>{release=reject?()=>fail(Error('owner rejected A')):resolve;});return release;},
+      publish(change){change(patch);revision++;return listeners.get('document-changed')?.({payload:descriptor()});},
+      emit(name,payload){return listeners.get(name)?.({payload});},setPreviews(value){previews=value;return listeners.get('document-changed')?.({payload:descriptor()});}};
     window.__TAURI__={core:{invoke:async(name,args={})=>{
       const descriptors=await ready;calls.push({name,args:structuredClone(args)});
       if(owner.hook){const response=owner.hook(name,args);if(response!==undefined)return await response;}
-      if(name==='document_current'||name==='document_save')return descriptor();
+      if(name==='document_current')return descriptor();
+      // The native Save command writes the owner document and ignores the frontend patch argument.
+      if(name==='document_save'){saved.push(structuredClone(patch));return descriptor();}
       if(name==='live_device_resource_pack')return new Uint8Array(await(await fetch(`/ordinary-pack-${args.kind}`)).arrayBuffer());
-      if(name==='live_device_parameters')return{generation:'10',parameters:descriptors.map(row=>({...row,value:Math.fround(patch.nodes[0].params.state.values[row.index]),applied:Math.fround(patch.nodes[0].params.state.values[row.index]),revision:1,applied_revision:1}))};
+      if(name==='live_device_parameters'){
+        const source=patch.nodes.find(node=>node.id===args.node);
+        if(source?.type!=='live_device')throw Error('Source removed');
+        return{generation:'10',parameters:descriptors.map(row=>({...row,value:Math.fround(source.params.state.values[row.index]),applied:Math.fround(source.params.state.values[row.index]),revision:1,applied_revision:1}))};
+      }
       if(name==='document_commit'){
         if(gate){const pending=gate;gate=null;await pending;}
         if(args.baseRevision!==revision||args.expectedScope?.ownerLabel!=='ordinary-panel-test'||args.expectedScope?.runtimeRevision!==10)return{accepted:false,document:descriptor()};
@@ -117,6 +132,6 @@ export async function ordinaryCanvasPage(page,{writable=true}={}){
       if(name==='audio_devices')return{config:{host:'default',device:'default',sample_rate:48000,buffer_frames:null},hosts:[],devices:[],notice:'Audio is off.'};
       return true;
     }},event:{listen:async(name,fn)=>{listeners.set(name,fn);return()=>listeners.delete(name);}},webviewWindow:{getCurrentWebviewWindow:()=>({label:'ordinary-panel-test'})},webview:{getCurrentWebview:()=>({onDragDropEvent:async()=>()=>{}})}};
-  });
+  },{twoSources});
   await page.goto('/canvas.html');
 }

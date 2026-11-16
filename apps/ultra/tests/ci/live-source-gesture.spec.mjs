@@ -294,3 +294,107 @@ test('overlapping close requests before source settlement do not restore superse
   expect(result.acks).toEqual([{requestLabel:'ordinary-panel-test',token:51}]);
   expect(result.writes).toBe(1);expect(result.history).toBe(1);expect(result.focused).toBe(false);expect(result.restores).toBe(0);
 });
+
+async function twoSourceEdits(page,{rejectA=false,rejectB=false}={}){
+  await ordinaryCanvasPage(page,{writable:false,twoSources:true});
+  await page.locator('#show-instrument').click();
+  const panels=page.locator('#instrument-controls .presentation-livePanel');
+  const first=panels.nth(0).getByRole('button',{name:'Noise',exact:true}),second=panels.nth(1).getByRole('button',{name:'Noise',exact:true});
+  await expect(first).toBeEnabled();await expect(second).toBeEnabled();
+  await page.evaluate(({rejectA,rejectB})=>{
+    window.before=owner.patch;window.release=owner.hold({reject:rejectA});
+    if(rejectB)owner.hook=(name,args)=>{
+      if(name==='document_commit'&&args.patch.nodes.find(node=>node.id===8)?.params.state.values[24]===1){
+        owner.hook=null;return Promise.reject(Error('owner rejected B'));
+      }
+    };
+  },{rejectA,rejectB});
+  await first.click();await expect.poll(()=>page.evaluate(()=>owner.calls.filter(c=>c.name==='document_commit').length)).toBe(1);
+  await second.click();await expect(first).toBeDisabled();await expect(second).toBeDisabled();
+  expect(await page.evaluate(()=>owner.calls.filter(c=>c.name==='document_commit').length)).toBe(1);
+  return {panels,first,second};
+}
+
+function expectSourceWrites(result,{rejected='none'}={}){
+  const writes=result.calls.filter(call=>call.name==='document_commit');expect(writes).toHaveLength(2);
+  for(const write of writes)expect(write.args.expectedScope).toEqual({ownerLabel:'ordinary-panel-test',runtimeRevision:10});
+  expect(writes.map(write=>write.args.baseRevision)).toEqual([1,rejected==='A'?1:2]);
+  const expectedFirst=structuredClone(result.before);expectedFirst.nodes[0].params.state.values[24]=1;
+  expect(writes[0].args.patch).toEqual(expectedFirst);
+  const expectedFinal=structuredClone(result.before);
+  if(rejected!=='A')expectedFinal.nodes[0].params.state.values[24]=1;
+  expectedFinal.nodes[1].params.state.values[24]=1;
+  expect(writes[1].args.patch).toEqual(expectedFinal);
+  if(rejected==='B')expectedFinal.nodes[1].params.state.values[24]=0;
+  expect(result.after).toEqual(expectedFinal);
+}
+
+for(const action of ['save','close','navigate'])for(const rejected of ['none','A','B'])
+  test(`two ordinary source edits ${action} with ${rejected} rejected retain their original scope`,async({page})=>{
+    const {panels,first,second}=await twoSourceEdits(page,{rejectA:rejected==='A',rejectB:rejected==='B'});
+    const ack={save:'document_save',close:'document_close_flushed',navigate:'document_open_patcher'}[action];
+    if(action==='save')await page.locator('#document-save').click();
+    else if(action==='close')await page.evaluate(()=>{void owner.emit('document-flush-before-close',{requestLabel:'ordinary-panel-test',token:61});});
+    else await page.locator('[data-node="9"] .object-label').dblclick();
+    expect(await page.evaluate(name=>owner.calls.filter(c=>c.name===name).length,ack)).toBe(0);
+    await page.evaluate(()=>release());
+    await expect.poll(()=>page.evaluate(()=>owner.calls.filter(c=>c.name==='document_commit').length)).toBe(2);
+    await expect.poll(()=>page.evaluate(()=>owner.history.length)).toBe(rejected==='none'?2:1);
+    if(action==='navigate'||action==='close'||rejected==='none')
+      await expect.poll(()=>page.evaluate(name=>owner.calls.filter(c=>c.name===name).length,ack)).toBe(1);
+    const result=await page.evaluate(()=>({before,after:owner.patch,calls:owner.calls,saved:owner.saved}));
+    expectSourceWrites(result,{rejected});
+    if(rejected!=='none'){
+      const losing=panels.nth(rejected==='A'?0:1),button=rejected==='A'?first:second;
+      await expect(losing.getByRole('button',{name:'Cancel draft'})).toBeVisible();await expect(button).toHaveAttribute('aria-pressed','true');
+      if(action==='save'){expect(result.calls.some(c=>c.name===ack)).toBe(false);expect(result.saved).toEqual([]);}
+      if(action==='close')expect(result.calls.find(c=>c.name===ack).args).toMatchObject({token:61,error:expect.any(String)});
+      await losing.getByRole('button',{name:'Cancel draft'}).click();await expect(button).toHaveAttribute('aria-pressed','false');
+    }else{
+      if(action==='save')expect(result.saved).toEqual([result.after]);
+      if(action==='close')expect(result.calls.find(c=>c.name===ack).args).toEqual({requestLabel:'ordinary-panel-test',token:61});
+    }
+    if(action==='navigate')expect(result.calls.find(c=>c.name===ack).args).toEqual({node:9});
+    const acknowledgement=result.calls.findIndex(c=>c.name===ack);
+    if(acknowledgement>=0)expect(result.calls.findLastIndex(c=>c.name==='document_commit')).toBeLessThan(acknowledgement);
+  });
+
+for(const change of ['replacement','deletion'])test(`two edits cannot redirect A to a ${change} source while B is queued`,async({page})=>{
+  const {panels}=await twoSourceEdits(page);
+  await page.evaluate(async change=>{
+    await owner.publish(patch=>{
+      if(change==='replacement')patch.nodes[0].params.state.values[194]=12.2;
+      else{patch.nodes.shift();patch.presentation.items.shift();}
+    });release();
+  },change);
+  await expect.poll(()=>page.evaluate(()=>owner.history.length)).toBe(1);
+  const result=await page.evaluate(()=>({before,after:owner.patch,calls:owner.calls}));
+  const writes=result.calls.filter(c=>c.name==='document_commit');expect(writes).toHaveLength(2);
+  expect(writes.map(c=>c.args.baseRevision)).toEqual([1,2]);
+  for(const write of writes)expect(write.args.expectedScope).toEqual({ownerLabel:'ordinary-panel-test',runtimeRevision:10});
+  const submitted=structuredClone(result.before);submitted.nodes[0].params.state.values[24]=1;
+  expect(writes[0].args.patch).toEqual(submitted);
+  const expected=structuredClone(result.before);
+  if(change==='replacement')expected.nodes[0].params.state.values[194]=12.2;
+  else{expected.nodes.shift();expected.presentation.items.shift();}
+  expected.nodes.find(node=>node.id===8).params.state.values[24]=1;
+  expect(writes[1].args.patch).toEqual(expected);expect(result.after).toEqual(expected);
+  await expect(panels.nth(0).getByRole('button',{name:'Cancel draft'})).toBeVisible();
+  await panels.nth(0).getByRole('button',{name:'Cancel draft'}).click();
+  expect(await page.evaluate(()=>owner.calls.filter(c=>c.name==='document_commit').length)).toBe(2);
+});
+
+test('two edits settle only the newer close after cancellation and a stale cancel token',async({page})=>{
+  await twoSourceEdits(page);
+  await page.evaluate(()=>{
+    void owner.emit('document-flush-before-close',{requestLabel:'ordinary-panel-test',token:70});
+    void owner.emit('document-close-cancelled',{requestLabel:'ordinary-panel-test',token:70});
+    void owner.emit('document-flush-before-close',{requestLabel:'ordinary-panel-test',token:71});
+    void owner.emit('document-close-cancelled',{requestLabel:'ordinary-panel-test',token:70});
+  });
+  expect(await page.evaluate(()=>owner.calls.filter(c=>c.name==='document_close_flushed').length)).toBe(0);
+  await page.evaluate(()=>release());
+  await expect.poll(()=>page.evaluate(()=>owner.calls.filter(c=>c.name==='document_close_flushed').length)).toBe(1);
+  const result=await page.evaluate(()=>({before,after:owner.patch,calls:owner.calls}));expectSourceWrites(result);
+  expect(result.calls.filter(c=>c.name==='document_close_flushed').map(c=>c.args)).toEqual([{requestLabel:'ordinary-panel-test',token:71}]);
+});
