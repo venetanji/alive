@@ -65,3 +65,44 @@ test('a superseded locked freeze is neutral when the newer close succeeds',async
   const focused=await page.evaluate(()=>{const old=view.freezeEdits(),newer=view.freezeEdits();old(false);setClosing(true);newer.forBarrier();newer(false);return document.activeElement===document.querySelector('#root input');});
   expect(focused).toBe(false);
 });
+
+test('held A refuses capture of parked B without losing its text or selection',async({page})=>{
+  await page.evaluate(async()=>{
+    view.dispose();const {mountPresentation}=await import('/canvas-presentation-view.mjs');
+    const field=expression=>({className:'LoadableDisplayStyleEditField',scope:[],resource:'fixture',properties:{},children:[],connection:{scope:[],expression,resource:'fixture'},text:()=>''});
+    const root={className:'VertBoxView',scope:[],resource:'fixture',properties:{},children:[field('a'),field('b')],text:()=>''};
+    const presentation={version:1,size:{width:240,height:160},items:[{id:'panel',kind:'livePanel',target:{node:7,profile:'fixture'},rect:{x:0,y:0,width:240,height:160},included:true,visible:true,style:{accent:'default'}}]};
+    const values={a:.2,b:.3},scope={ownerId:'original',generation:10,instanceId:'root',sourceRevision:10};let id=0;
+    window.requests=[];window.gates=[];
+    const host={scope,subscribe:()=>()=>{},beginSourceGesture:()=>++id,writeBatch:request=>{
+      requests.push(request);if(request.phase==='cancel')return Promise.resolve({phase:'cancel'});
+      return new Promise(resolve=>gates.push(reply=>{if(reply.outcome==='accepted')Object.assign(values,request.values);resolve(reply);}));
+    },acquirePanel:async()=>({resources:{identity:'fixture',layout:{root,warnings:[]}},bindings:{snapshot:()=>({values:{...values}}),resolveBinding:connection=>({bindingId:connection.expression,verified:true,min:0,max:1,display:{format:String,parse:Number},getState:()=>({enabled:true,known:true,value:values[connection.expression]})}),disconnect(){}}})};
+    window.view=mountPresentation({doc:document,root:document.querySelector('#root'),presentation,host});
+  });
+  const inputs=page.locator('#root input');await expect(inputs).toHaveCount(2);
+  await page.evaluate(()=>{
+    const [a,b]=document.querySelectorAll('#root input');
+    for(const [input,value]of [[a,'0.6'],[b,'0.7']]){input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));}
+    b.focus();b.setSelectionRange(1,2);window.releaseFreeze=view.freezeEdits();view.captureDrafts(()=>a.commitDraft());
+  });
+  await expect.poll(()=>page.evaluate(()=>requests.length)).toBe(1);
+  const capture=await page.evaluate(()=>view.captureDrafts(()=>document.querySelectorAll('#root input')[1].commitDraft()));
+  expect(capture).toBe(false);await expect(inputs.nth(1)).toHaveValue('0.7');
+  await page.evaluate(()=>gates[0]({outcome:'accepted'}));
+  await expect.poll(()=>page.evaluate(()=>view.captureDrafts(()=>document.querySelectorAll('#root input')[1].commitDraft()))).toBe(true);
+  await expect.poll(()=>page.evaluate(()=>requests.length)).toBe(2);
+  const result=await page.evaluate(async()=>{
+    const pending=view.settleDrafts().then(()=>false,()=>true);gates[1]({outcome:'rejected',reason:'B rejected'});
+    const rejected=await pending;releaseFreeze(true);const b=document.querySelectorAll('#root input')[1];
+    return{rejected,draft:view.hasDraft(),value:b.value,focused:document.activeElement===b,start:b.selectionStart,end:b.selectionEnd,requests};
+  });
+  expect(result).toMatchObject({rejected:true,draft:true,value:'0.7',focused:true,start:1,end:2});
+  expect(result.requests.map(request=>({scope:request.scope,sourceNode:request.sourceNode,gestureId:request.gestureId,phase:request.phase,values:request.values}))).toEqual([
+    {scope:{ownerId:'original',generation:10,instanceId:'root',sourceRevision:10},sourceNode:7,gestureId:1,phase:'commit',values:{a:.6}},
+    {scope:{ownerId:'original',generation:10,instanceId:'root',sourceRevision:10},sourceNode:7,gestureId:2,phase:'commit',values:{b:.7}},
+  ]);
+  await page.getByRole('button',{name:'Cancel draft'}).click();
+  await expect(inputs.nth(0)).toHaveValue('0.6');await expect(inputs.nth(1)).toHaveValue('0.3');
+  expect(await page.evaluate(()=>view.hasDraft())).toBe(false);
+});

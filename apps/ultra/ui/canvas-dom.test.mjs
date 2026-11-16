@@ -1036,7 +1036,10 @@ test('close waits for panel settlement and cancellation cannot install a late ba
   assert.equal(freezes,1);assert.equal(p.controller.getState().closing,false);await listeners.get('document-close-cancelled')({payload:request});
   const newer={...request,token:135},next=p.documents.session.flushBeforeClose(newer);await settle();assert.equal(freezes,2);
   releases[0]();await closing;assert.equal(freezes,1);assert.equal(p.controller.getState().closing,false);
+  assert.equal(p.calls.some(call=>call.name==='document_close_flushed'),false,'Cancelled close cannot acknowledge the newer request');
   releases[1]();await next;assert.equal(freezes,0);assert.equal(p.controller.getState().closing,true);
+  assert.deepEqual(p.calls.filter(call=>call.name==='document_close_flushed').map(call=>call.args),[newer]);
+  await listeners.get('document-close-cancelled')({payload:request});assert.equal(p.controller.getState().closing,true,'Old cancellation cannot release the newer close barrier');
   await listeners.get('document-close-cancelled')({payload:newer});assert.equal(p.controller.getState().closing,false);await p.dispose();
 });
 test('a rejected panel settlement blocks close acknowledgement',async()=>{

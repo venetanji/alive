@@ -94,6 +94,52 @@ test('cancel while a preview is pending does not submit a queued commit',async()
   const cancelled=view.cancelDrafts();gate.resolve({phase:'preview'});await cancelled;await settle();
   assert.deepEqual(requests.map(request=>request.phase),['preview','cancel']);assert.equal(view.hasDraft(),false);view.dispose();
 });
+for(const rejection of ['none','preview','commit'])test(`two binding settlement preserves A and B when ${rejection} is rejected`,async()=>{
+  const page=dom(),h=panelHost('original'),first=deferred(),second=deferred(),requests=[];
+  h.resources.layout.root.children[2].children[0].children[0].className='LoadableCombiSliderSmall';
+  h.host.writeBatch=request=>{requests.push(request);return requests.length===1?first.promise:request.phase==='commit'?second.promise:Promise.resolve({phase:'cancel'});};
+  const originalScope={...h.host.scope},view=mountPresentation({...page,presentation:panelLayout,host:h.host});await settle();
+  const range=all(page.root).find(e=>e.type==='range'),inputs=all(page.root).filter(e=>e.type==='number');
+  range.value='.6';range.fire('input');await settle();
+  inputs[1].value='.7';inputs[1].fire('input');inputs[1].fire('change');
+  const release=view.freezeEdits();let completed=false;
+  const pending=view.settleDrafts().then(()=>{completed=true;return null;},error=>{completed=true;return error;});
+  await settle();assert.equal(completed,false);assert.equal(requests.length,1);
+  first.resolve(rejection==='preview'?{outcome:'rejected',reason:'A preview refused'}:{phase:'preview'});await settle();
+  if(rejection!=='preview'){
+    assert.equal(completed,false);assert.equal(requests.length,2);
+    assert.deepEqual(requests[1].values,{a:.6,b:.7});
+    second.resolve(rejection==='commit'?{outcome:'rejected',reason:'B commit refused'}:{outcome:'accepted'});
+  }
+  const error=await pending;
+  for(const request of requests){assert.deepEqual(request.scope,originalScope);assert.equal(request.sourceNode,7);assert.equal(request.gestureId,1);}
+  assert.deepEqual(requests[0].values,{a:.6});assert.equal(requests[0].phase,'preview');
+  if(rejection==='none'){assert.equal(error,null);assert.equal(view.hasDraft(),false);}
+  else{
+    assert.match(error.message,/refused/);assert.equal(view.hasDraft(),true);
+    assert.equal(inputs[0].value,'0.6');assert.equal(inputs[1].value,'0.7');
+    await view.cancelDrafts();assert.equal(view.hasDraft(),false);
+    assert.equal(inputs[0].value,'0.2');assert.equal(inputs[1].value,'0.3');
+    assert.equal(requests.at(-1).phase,'cancel');assert.deepEqual(requests.at(-1).values,{});
+    assert.deepEqual(requests.at(-1).scope,originalScope);assert.equal(requests.at(-1).sourceNode,7);assert.equal(requests.at(-1).gestureId,1);
+  }
+  release(!!error);view.dispose();
+});
+test('a replaced source cannot receive queued B after delayed A preview',async()=>{
+  const page=dom(),h=panelHost('original'),gate=deferred(),requests=[];
+  h.resources.layout.root.children[2].children[0].children[0].className='LoadableCombiSliderSmall';
+  h.host.writeBatch=request=>{requests.push(request);return gate.promise;};
+  const scope={...h.host.scope},view=mountPresentation({...page,presentation:panelLayout,host:h.host});await settle();
+  const range=all(page.root).find(e=>e.type==='range'),inputs=all(page.root).filter(e=>e.type==='number');
+  range.value='.6';range.fire('input');await settle();
+  inputs[1].value='.7';inputs[1].fire('input');inputs[1].fire('change');
+  h.changeScope();gate.resolve({phase:'preview'});await settle();
+  await assert.rejects(view.settleDrafts(),/scope changed/);
+  assert.deepEqual(requests,[{scope,sourceNode:7,gestureId:1,phase:'preview',values:{a:.6}}]);
+  assert.equal(inputs[0].value,'0.6');assert.equal(inputs[1].value,'0.7');assert.equal(inputs[1].disabled,true);
+  assert.equal(view.hasDraft(),true);await view.cancelDrafts();assert.equal(view.hasDraft(),false);
+  assert.equal(requests.length,1);view.dispose();
+});
 test('a reverted preview sends its original value so the host can recognize a no-op',async()=>{
   const page=dom(),h=panelHost('one'),requests=[];
   h.resources.layout.root.children[2].children[0].children[0].className='LoadableCombiSliderSmall';
