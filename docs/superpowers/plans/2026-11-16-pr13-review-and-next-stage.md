@@ -186,19 +186,19 @@ unchanged. A failing new case is a reason for a bounded fix, not a new queue.
 **Files:** Update PR evidence/checkpoint documents as needed. Reuse
 `.github/workflows/ultra-ci.yml`; no workflow redesign is required.
 
-- [ ] Record the final test/source SHA and dependency versions. Archive fresh
+- [x] Record the final test/source SHA and dependency versions. Archive fresh
   logs with checksums; retain explicit private-resource skips.
-- [ ] Run the manual Ultra CI workflow against the final review branch:
+- [x] Run the manual Ultra CI workflow against the final review branch:
 
 ```sh
 gh workflow run ultra-ci.yml --repo venetanji/alive --ref review/astra-checkpoint-20261115 -f alive_endurance=off
 gh run list --repo venetanji/alive --branch review/astra-checkpoint-20261115 --limit 5 --json databaseId,headSha,status,conclusion
 ```
 
-- [ ] Match the run's `headSha` to the intended final commit; inspect all three
+- [x] Match the run's `headSha` to the intended final commit; inspect all three
   jobs and required downstream artifacts. A green upload step with missing
   evidence does not satisfy a skipped gate.
-- [ ] Finish review of the small browser correction. The PR can be accepted
+- [x] Finish review of the small browser correction. The PR can be accepted
   independently of the native roadmap if these checks pass. Merge into its
   existing integration base only when requested; do not retarget PR #12.
 
@@ -218,20 +218,20 @@ ordinary host files in the reuse map.
 barriers. Produce explicit accepted/rejected/cancelled outcomes tied to the
 original owner and revision.
 
-- [ ] Reconcile local packet identities and current source/build selection with
+- [x] Reconcile local packet identities and current source/build selection with
   the top status entry. Validate only the packet files needed for this slice.
-- [ ] Extend the existing delayed-admission fixtures: edit A, hold its native
+- [x] Extend the existing delayed-admission fixtures: edit A, hold its native
   acknowledgement, edit B, then switch source, navigate, Save or Close. Cover
   rejection of A and B independently, source deletion, replacement and close
   cancellation. Do not assume the experimental second-binding problem exists
   in ordinary hosts; first establish a failing ordinary-host case.
-- [ ] Assert exact original owner/source/revision for every submitted write;
+- [x] Assert exact original owner/source/revision for every submitted write;
   no write reaches the replacement source; refused edits remain recoverable;
   stale close tokens cannot acknowledge a newer request.
-- [ ] If an ordinary-host failure reproduces, write its failing regression and
+- [x] If an ordinary-host failure reproduces, write its failing regression and
   correct only its existing scope/settlement boundary. If all cases pass,
   retain coverage and leave production code alone.
-- [ ] Run focused host/DOM/browser suites, then the full Node suite. Follow
+- [x] Run focused host/DOM/browser suites, then the full Node suite. Follow
   with a matching-pair native Save/Quit/reopen probe using the retained helper,
   complete 203-value comparison and both instance identities.
 
@@ -246,11 +246,11 @@ necessary changes. The existing November 15 plan remains the broad roadmap.
 
 ### Gate A: Native Timing And Retirement
 
-- [ ] Reuse `tests/live_device_{bank,lifecycle,backend}_test.cpp`,
+- [x] Reuse `tests/live_device_{bank,lifecycle,backend}_test.cpp`,
   `tests/stream_measurement.py`, `tests/sustained_measurement.py` and the retained
   Arrangement/native wrappers. Pin source, build mode, artifacts, sample rate
   and buffer before a short diagnostic.
-- [ ] Reproduce the debug allocator failure, callback overruns and incomplete
+- [x] Reproduce the debug allocator failure, callback overruns and incomplete
   cleanup separately. Keep each raw exit code, final epoch and process identity;
   a journey PASS marker alone cannot pass its wrapper.
 - [ ] Cover Stop/Start, seek, loop, clip transitions, failure rollback, note
@@ -268,13 +268,16 @@ unresolved failures remain explicit. A green functional CI run is insufficient.
 - [ ] Reuse current Analog descriptors, defaults, grants and original evidence.
   Complete initialization before notes and verify endpoint/enum/compound-state
   behavior, same-source instance isolation and edited save/destroy/reopen.
-- [ ] Fix the recorded horizontal panel and 800x600 sidebar clipping within
-  the existing renderer. Verify reachable controls, focus, invalid drafts,
-  hide/show and restored state at 800x600, 1280x800 and 1440x900.
-- [ ] Run existing `analog-profile.spec.mjs` and geometry/host tests, followed
+- [x] Verify the recorded horizontal panel and 800x600 sidebar reachability
+  within the existing renderer, including controls, focus, invalid drafts,
+  hide/show and restored state at 800x600, 1280x800 and 1440x900. Actual native
+  checks pass using existing scrolling; no CSS defect was demonstrated.
+- [x] Run existing `analog-profile.spec.mjs` and geometry/host tests, followed
   by actual Tauri/WebKit inspection. Preserve unsupported controls explicitly.
-- [ ] Require the ordinary Ultra edit -> acknowledgement -> Undo/Redo -> Save
-  -> Quit -> reopen workflow with exact values before expanding control grants.
+- [x] Verify ordinary Ultra edit -> acknowledgement -> Undo/Redo -> Save
+  -> Quit -> reopen with exact values for the existing Noise grant. All 203
+  values, sibling state and the whole graph pass independent audits at all
+  three sizes. No control grant is expanded.
 
 **Exit:** A usable, accurately scoped Analog editor and qualified state behavior.
 Electric stays unavailable until its own initialization and lifecycle pass.
@@ -296,6 +299,18 @@ Electric stays unavailable until its own initialization and lifecycle pass.
 **Exit:** The user can import, play, edit and reopen one qualified Analog device
 through the existing Alive workflow. Physical listening/hardware qualification
 remains a separate explicit result.
+
+## Execution Checkpoint
+
+Tasks 1-3 and the bounded editor/Noise checks are complete. Exact PR head
+`514ed3d` passes manual CI `43795434771`; see
+`docs/checkpoints/2026-11-16-pr13-execution.md`. The separate implementation
+checkpoint is `docs/checkpoints/2026-11-16-native-follow-on.md`.
+
+Gate A remains open: the complete two-process diagnostic records five callback
+overruns and only 16.518 proven-playing seconds. Gate B initialization and broader
+control authority remain open. Gate C remains closed pending all required stages.
+The checked steps record their bounded evidence, not aggregate qualification.
 
 ## Verification Commands For The First Slices
 
