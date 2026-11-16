@@ -46,6 +46,16 @@ ignores. An unconstrained upstream `all` build fails in unused `clockwork_comms`
 with OSC disabled; the repository's normal explicit Ultra targets pass. This
 failure is retained, not hidden by a dependency or configuration change.
 
+A separately frozen matching Release desktop pair also builds successfully
+with Rust 1.85.1 and two Cargo jobs. Its unchanged Release Rust library suite
+passes 343 tests with five ignores. Both clients have zero undefined
+Rust-mangled dynamic imports and resolve the adjacent accepted native library.
+Pair manifest SHA-256 is
+`8767fe0f3369945cf70f318d64cacb75d77fb60c28ed7b7034fcdfcbfca153ba`.
+Its build source is `da07362`; subsequent integration differences in runtime
+source paths are test files only. Prior pairs and selected launchers remain
+unchanged.
+
 ## Current Acceptance Limits
 
 Manual CI `43790724090` tested exact PR head `badd467` and failed in the native
@@ -53,7 +63,10 @@ saved-clips journey. Contracts passed (892 Node passes, 34 skips) and Chromium
 passed (426 passes, 38 skips). The failed journey attempted slot selection after
 Undo without observing restoration; editor-resource and CPAL-loopback gates
 were then skipped. The reviewed test correction is separately published as
-`514ed3d`; exact-head rerun `43795434771` is pending. The broader implementation
+`514ed3d`; exact-head rerun `43795434771` passes all three jobs and all required
+downstream gates. Independent auditing verifies all ten artifact archives,
+475 extracted files and required recording/observability manifests. Detailed
+counts and limits are in `2026-11-16-pr13-execution.md`. The broader implementation
 slices above have not been pushed onto the small PR acceptance branch.
 
 That first run's Arrangement observation also retains one callback over budget
@@ -67,12 +80,39 @@ source and unrelated graph. Its first wrapper failed during private runtime
 cleanup. A subsequent observation established an owned policy D-Bus daemon
 surviving wrapper-first shutdown. A private child-first correction passed the
 same lifecycle with normal exits and no tracked survivors. A further explicit
-daemon join is being verified separately; no maintained harness change or broad
-cleanup qualification is claimed here.
+daemon join, including refusal under Python optimization and retained process
+identities, passes independent review and the subsequent three-size native runs.
+No maintained harness change or claim about the original portal/rm failure's
+cause follows from that bounded private repair.
 
-Release desktop pairing, actual three-size Tauri draft/access checks, strict
-final stream retirement and timing attribution remain in progress. Original
-Analog initialization/control authority, all ten publication stages, endurance
-and the actual Alive native-device journey remain open. The qualification
-registry stays empty, Electric stays unavailable, and no physical-audio result,
-merge, release or launcher selection is claimed.
+Actual Release Tauri/WebKit runs at 800x600, 1280x800 and 1440x900 now pass
+ordinary control access, real Tab selection from another module to Rate,
+hide/show preservation and access to the bottom sidebar action. They retain
+invalid numeric draft text, selection, caret and focus through refused Save and
+resize, then cancel without changing the complete document. At 800 pixels the
+existing responsive CSS hides the notice; that run observes the refusal message
+only after temporarily widening to 900 pixels and then verifies restored 800px
+draft retention. Each size separately passes Noise edit/acknowledgement,
+Undo/Redo, Save, Quit and reopen with exact 203-value/revision, sibling and whole
+graph audits. Raw wrapper/app exits are zero and owned-survivor checks are empty.
+
+These checks required corrections to the private acceptance helper, not CSS:
+the hidden 1px keyboard button is not a pointer target, focus selects its module
+before Space, and hidden panels are absent from native accessibility. Failed
+runs remain retained. Visible controls use exact owned native/accessibility
+hits; real Tab establishes selection. Only Noise is writable. Hidden DOM mount
+identity, rejected Boolean panel drafts and internal DSP readback remain
+unclaimed. Private evidence is under `pr13-20261116/native-geometry-*`.
+
+The first Release Arrangement diagnostic collects an inactive, quiescent final
+epoch with 13,368 callbacks and one overrun: maximum 16,454,651 ns at 512 frames
+and 48 kHz. Its wrapper then fails on an observation after the intended Quit;
+a separately reviewed adapter correction preserves early-disappearance errors.
+The second attempt stops at the existing Audio details native input guard
+before retirement. Both retain raw failures and clean owned-process teardown.
+Timing attribution and a complete two-process retirement run remain open.
+
+Original Analog initialization/control authority, all ten publication stages,
+endurance and the actual Alive native-device journey remain open. The
+qualification registry stays empty, Electric stays unavailable, and no
+physical-audio result, merge, release or launcher selection is claimed.
