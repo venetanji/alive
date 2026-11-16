@@ -312,6 +312,11 @@ overruns and only 16.518 proven-playing seconds. Gate B initialization and broad
 control authority remain open. Gate C remains closed pending all required stages.
 The checked steps record their bounded evidence, not aggregate qualification.
 
+At the user's request, work pauses after the subsequent private diagnostic.
+See `docs/checkpoints/2026-11-16-pr13-pause.md` for its bounded result, prepared
+but unreviewed original-host controller and exact resume order. The goal remains
+incomplete; no further target run is scheduled.
+
 ## Verification Commands For The First Slices
 
 Run from the isolated execution checkout root:
