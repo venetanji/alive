@@ -273,3 +273,8 @@ This imports editable graph elements. It does not run Max, load embedded
 externals or scripts, recreate Live routing, or resolve bundled dependencies.
 Protected containers are unsupported. An importable subpatch does not imply
 an executable instrument or effect.
+
+Long drum samples use a separate 128-second, 48 MiB WAV budget at 48 kHz.
+The full sampled rack still fits within 16 million stereo frames, with
+32 million across the session. Clip WAV limits stay at 60 seconds and
+24 MiB. Sample playback remains an approximation of the original chain.

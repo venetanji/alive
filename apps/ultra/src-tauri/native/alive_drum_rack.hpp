@@ -10,7 +10,7 @@ namespace ultra {
 class AliveDrumRack {
  static constexpr unsigned Keys=128;
  static constexpr unsigned Voices=16;
- static constexpr unsigned MaxPadFrames=2880000;
+ static constexpr unsigned MaxPadFrames=48000 * 128;
  static constexpr unsigned MaxRackFrames=16000000;
  struct Pad {unsigned offset=0,frames=0,choke=0;bool gate=false;};
  struct Voice {unsigned note=Keys,position=0;double gain=0;};

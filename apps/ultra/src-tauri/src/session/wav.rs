@@ -6,19 +6,48 @@ use std::{io::Read, path::Path, sync::Arc};
 pub const MAX_WAV_BYTES: usize = 24 * 1024 * 1024;
 pub const MAX_AUDIO_FRAMES: u64 = 48_000 * 60;
 
+// Clips and drum samples are decoded off-thread under distinct frame budgets.
+// The rack renderer accepts long texture pads, always prepared at 48 kHz.
+#[derive(Clone, Copy)]
+struct Limits {
+    seconds: u64,
+    fixed_rate: Option<u32>,
+    bytes: usize,
+    size_error: &'static str,
+}
+const CLIP: Limits = Limits {
+    seconds: 60,
+    fixed_rate: None,
+    bytes: MAX_WAV_BYTES,
+    size_error: "WAV exceeds the 24 MiB file limit",
+};
+const PAD: Limits = Limits {
+    seconds: 128,
+    fixed_rate: Some(48_000),
+    bytes: 48 * 1024 * 1024,
+    size_error: "Drum pad WAV exceeds the 48 MiB file limit",
+};
+
 pub fn validate_descriptor(file: &AudioFileV4) -> Result<(), String> {
+    validate_with_limits(file, CLIP)
+}
+
+fn validate_with_limits(file: &AudioFileV4, limits: Limits) -> Result<(), String> {
     let supported = match file.encoding.as_str() {
         "wavPcm" => matches!(file.bits_per_sample, 8 | 16 | 24 | 32),
         "wavFloat" => matches!(file.bits_per_sample, 32 | 64),
         _ => false,
     };
+    if limits.fixed_rate.is_some_and(|rate| file.sample_rate != rate) {
+        return Err("Drum pad WAV requires 48 kHz".into());
+    }
     if !supported
         || !matches!(file.channels, 1 | 2)
         || !(8_000..=192_000).contains(&file.sample_rate)
         || file.frames.0 == 0
-        || file.frames.0 > u64::from(file.sample_rate) * 60
+        || file.frames.0 > u64::from(file.sample_rate) * limits.seconds
     {
-        return Err("Expected a WAV of at most 60 seconds: mono/stereo PCM 8/16/24/32-bit or IEEE float 32/64-bit WAV at 8..192 kHz".into());
+        return Err(format!("Expected mono or stereo PCM or float WAV at 8..192 kHz up to {} seconds", limits.seconds));
     }
     let bytes = file
         .frames
@@ -26,14 +55,15 @@ pub fn validate_descriptor(file: &AudioFileV4) -> Result<(), String> {
         .checked_mul(u64::from(file.channels))
         .and_then(|n| n.checked_mul(u64::from(file.bits_per_sample / 8)))
         .ok_or("WAV sample byte count overflow")?;
-    if bytes > MAX_WAV_BYTES as u64 {
-        return Err("WAV exceeds the 24 MiB file limit".into());
+    if bytes > limits.bytes as u64 {
+        return Err(limits.size_error.into());
     }
     Ok(())
 }
 
 pub(super) fn drum_sample(path: &Path, sha256: &str) -> Result<Vec<f32>, String> {
-    let (file,samples)=decode(&read_bounded(path)?, &path.to_string_lossy())?;
+    let bytes = read_with_limits(path, PAD)?;
+    let (file, samples) = decode_with_limits(&bytes, &path.to_string_lossy(), PAD)?;
     if file.sample_rate!=48_000 || file.source_sha256!=sha256 {
         return Err(format!("Expected the original 48 kHz Drum Rack sample at {}",path.display()));
     }
@@ -64,25 +94,33 @@ pub fn prepare(
 }
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
+    read_with_limits(path, CLIP)
+}
+
+fn read_with_limits(path: &Path, limits: Limits) -> Result<Vec<u8>, String> {
     let file =
         std::fs::File::open(path).map_err(|e| format!("Read WAV '{}': {e}", path.display()))?;
-    if file.metadata().map_err(|e| e.to_string())?.len() > MAX_WAV_BYTES as u64 {
-        return Err("WAV exceeds the 24 MiB file limit".into());
+    if file.metadata().map_err(|e| e.to_string())?.len() > limits.bytes as u64 {
+        return Err(limits.size_error.into());
     }
     let mut bytes = Vec::new();
-    file.take(MAX_WAV_BYTES as u64 + 1)
+    file.take(limits.bytes as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_WAV_BYTES {
-        return Err("WAV exceeds the 24 MiB file limit".into());
+    if bytes.len() > limits.bytes {
+        return Err(limits.size_error.into());
     }
     Ok(bytes)
 }
 
 fn decode(bytes: &[u8], path: &str) -> Result<(AudioFileV4, Vec<f32>), String> {
+    decode_with_limits(bytes, path, CLIP)
+}
+
+fn decode_with_limits(bytes: &[u8], path: &str, limits: Limits) -> Result<(AudioFileV4, Vec<f32>), String> {
     let bad = || "Malformed or unsupported RIFF/WAVE file".to_string();
     if bytes.len() < 12
-        || bytes.len() > MAX_WAV_BYTES
+        || bytes.len() > limits.bytes
         || &bytes[..4] != b"RIFF"
         || &bytes[8..12] != b"WAVE"
     {
@@ -161,7 +199,7 @@ fn decode(bytes: &[u8], path: &str) -> Result<(AudioFileV4, Vec<f32>), String> {
         bits_per_sample: u32::from(bits),
         frames: DecimalU64((data.len() / align) as u64),
     };
-    validate_descriptor(&file)?;
+    validate_with_limits(&file, limits)?;
     let mut samples = Vec::with_capacity((file.frames.0 as usize).checked_mul(2).ok_or_else(bad)?);
     for frame in data.chunks_exact(align) {
         let sample = |channel: usize| -> Result<f32, String> {
@@ -270,6 +308,19 @@ mod tests {
         let len = bytes.len() as u32 - 8;
         bytes[4..8].copy_from_slice(&len.to_le_bytes());
         bytes
+    }
+
+    #[test]
+    fn long_stereo_texture_is_pad_only_and_bounded() {
+        let (mut file, _) = decode(&wav(3, 2, 48_000, 32, &[0; 8]), "rain.wav").unwrap();
+        file.frames = DecimalU64(6_117_376);
+        assert!(validate_descriptor(&file).is_err());
+        assert!(validate_with_limits(&file, PAD).is_ok());
+        file.frames = DecimalU64(48_000 * 128 + 1);
+        assert!(validate_with_limits(&file, PAD).is_err());
+        file.frames = DecimalU64(48_000);
+        file.sample_rate = 44_100;
+        assert!(validate_with_limits(&file, PAD).is_err());
     }
 
     #[test]

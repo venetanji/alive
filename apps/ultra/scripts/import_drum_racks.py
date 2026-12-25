@@ -20,7 +20,8 @@ import numpy as np
 
 
 RATE = 48000
-MAX_SECONDS = 60
+MAX_SECONDS = 128
+MAX_RACK_FRAMES = 16_000_000
 MAX_XML = 16 * 1024 * 1024
 SAMPLE_SUFFIXES = {'.wav', '.aif', '.aiff', '.aifc', '.flac'}
 LIVE_RESOURCES = Path(os.environ.get('ULTRA_LIVE_RESOURCES') or
@@ -103,7 +104,7 @@ def decode_wav(data):
     raise ValueError('missing WAV audio payload')
 
 
-@lru_cache(maxsize=48)
+@lru_cache(maxsize=20)
 def decode_sample(path, ffmpeg):
     output = subprocess.run(
         [ffmpeg, '-v', 'error', '-nostdin', '-threads', '1', '-i', str(path), '-map', '0:a:0',
@@ -153,7 +154,7 @@ def render_layer(ref, core, ffmpeg, source_start, source_end, semitones, gain, p
     step = rate / RATE * math.exp2(semitones / 12)
     count = math.ceil(len(pcm) / step)
     if count > MAX_SECONDS * RATE:
-        raise ValueError('prepared sample exceeds 60 seconds')
+        raise ValueError(f'prepared sample exceeds {MAX_SECONDS} seconds')
     if step == 1:
         result = pcm.copy()
     else:
@@ -363,6 +364,7 @@ def build_kit(xml, name, core, assets, ffmpeg):
             label = f'Note {note}' if note is not None else 'Unassigned pad'
             omitted.append(f'{label}: {error}.')
     pads = []
+    rack_frames = 0
     for note, group in sorted(layers.items()):
         if not group:
             continue
@@ -375,7 +377,10 @@ def build_kit(xml, name, core, assets, ffmpeg):
         for pcm in contents:
             samples[:len(pcm)] += pcm
         try:
+            if rack_frames + len(samples) > MAX_RACK_FRAMES:
+                raise ValueError('rack exceeds 16 million prepared stereo frames')
             path, digest, clipped = write_asset(samples, assets)
+            rack_frames += len(samples)
         except ValueError as error:
             omitted.append(f'Note {note}: {error}.')
             continue

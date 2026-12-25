@@ -17,7 +17,7 @@ import numpy as np
 
 
 RATE = 48_000
-MAX_PAD_FRAMES = RATE * 60
+MAX_PAD_FRAMES = RATE * 128
 MAX_RACK_FRAMES = 16_000_000
 MIN_AUDIBLE_PEAK = 1e-5
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "alive"
@@ -79,7 +79,7 @@ def verify_pad(pad, directory):
     if type(choke) is not int or not 0 <= choke <= 16 or type(gate) is not bool:
         raise ValueError("invalid choke or gate")
     path = directory / pad["sample"]
-    raw = read_bounded(path, 24 * 1024 * 1024)
+    raw = read_bounded(path, 48 * 1024 * 1024)
     digest = sha256(raw)
     if digest != pad["sha256"]:
         raise ValueError("WAV SHA-256 differs from the pad manifest")
