@@ -213,6 +213,8 @@ impl Numeric {
     }
 }
 pub struct Metrics {
+    #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+    pub attribution: Option<super::attribution::Context>,
     sequence: AtomicU64,
     values: [AtomicU64; 24],
     duration: [AtomicU64; 256],
@@ -225,6 +227,8 @@ impl Default for Metrics {
     fn default() -> Self {
         edges();
         Self {
+            #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+            attribution: None,
             sequence: AtomicU64::new(0),
             values: std::array::from_fn(|_| AtomicU64::new(0)),
             duration: std::array::from_fn(|_| AtomicU64::new(0)),
@@ -312,6 +316,8 @@ pub struct Identity {
 }
 #[derive(Clone)]
 pub struct Record {
+    #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+    pub attribution_anchor: Option<super::attribution::Anchor>,
     pub id: u64,
     pub state: &'static str,
     pub reason: &'static str,
@@ -325,7 +331,14 @@ pub struct Record {
 }
 impl Record {
     pub fn json(&self, full: bool) -> serde_json::Value {
-        serde_json::json!({"epoch_id":self.id.to_string(),"state":self.state,"retire_reason":self.reason,"failed":self.failed,"final":self.state=="finalized","opened_mono_ns":self.opened.to_string(),"retired_mono_ns":self.retired.map(|n|n.to_string()),"config":self.identity,"metrics":self.numeric.json(full),"snapshot_sequence":self.sequence.to_string(),"stale":self.stale,"error_observations_independent":true})
+        #[allow(unused_mut)]
+        let mut value = serde_json::json!({"epoch_id":self.id.to_string(),"state":self.state,"retire_reason":self.reason,"failed":self.failed,"final":self.state=="finalized","opened_mono_ns":self.opened.to_string(),"retired_mono_ns":self.retired.map(|n|n.to_string()),"config":self.identity,"metrics":self.numeric.json(full),"snapshot_sequence":self.sequence.to_string(),"stale":self.stale,"error_observations_independent":true});
+
+        #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+        if let Some(anchor) = self.attribution_anchor {
+            value["callback_attribution_anchor"] = anchor.json();
+        }
+        value
     }
 }
 struct Epoch {
@@ -333,6 +346,8 @@ struct Epoch {
     record: Record,
 }
 pub struct Epochs {
+    #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+    attribution: Arc<super::attribution::Store>,
     active: Option<Epoch>,
     pub completed: VecDeque<Record>,
     pub lifetime: Numeric,
@@ -344,6 +359,8 @@ pub struct Epochs {
 impl Default for Epochs {
     fn default() -> Self {
         Self {
+            #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+            attribution: Arc::default(),
             active: None,
             completed: VecDeque::with_capacity(64),
             lifetime: Numeric::default(),
@@ -374,9 +391,15 @@ impl Epochs {
             .next
             .checked_add(1)
             .ok_or("Stream epoch identity exhausted")?;
+        #[allow(unused_mut)]
+        let mut metrics = Metrics::default();
+        #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+        { metrics.attribution = Some(super::attribution::Context::new(id, self.attribution.clone())); }
         self.active = Some(Epoch {
-            metrics: Arc::default(),
+            metrics: Arc::new(metrics),
             record: Record {
+                #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+                attribution_anchor: None,
                 id,
                 state: "opening",
                 reason: "none",
@@ -419,6 +442,8 @@ impl Epochs {
         let now = self.now();
         let mut e = self.active.take().unwrap();
         let (sequence, stale) = e.metrics.read(&mut e.record.numeric);
+        #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+        { e.record.attribution_anchor = e.metrics.attribution.as_ref().and_then(|context|context.anchor.get().copied()); }
         e.record.sequence = sequence;
         e.record.stale = stale;
         e.record.failed = e.metrics.failed.load(Ordering::Acquire);
@@ -436,6 +461,8 @@ impl Epochs {
     pub fn current(&mut self) -> Option<&Record> {
         if let Some(e) = self.active.as_mut() {
             let (sequence, stale) = e.metrics.read(&mut e.record.numeric);
+            #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+            { e.record.attribution_anchor = e.metrics.attribution.as_ref().and_then(|context|context.anchor.get().copied()); }
             if !stale {
                 e.record.sequence = sequence;
             }
@@ -458,7 +485,12 @@ impl Epochs {
         self.current();
         let oldest = self.completed.front().map(|r| r.id);
         let last = self.completed.back().map(|r| r.id);
-        serde_json::json!({"schema":"alive-stream-epochs-v1","run_id":self.run_id,"active":self.active.as_ref().map(|e|e.record.json(true)),"completed":self.completed.iter().filter(|r|r.id>after).map(|r|r.json(true)).collect::<Vec<_>>(),"lifetime":self.lifetime.json(true),"oldest_retained_epoch":oldest.map(|n|n.to_string()),"last_completed_epoch":last.map(|n|n.to_string()),"evicted_epoch_count":self.evicted.to_string(),"retiring_epoch_id":self.active.as_ref().filter(|e|e.record.state=="retiring").map(|e|e.record.id.to_string()),"native_quiescent":self.quiescent(),"coverage_gap":oldest.is_some_and(|n|after.saturating_add(1)<n),"complete":self.quiescent(),"duration_upper_edges_ns":edges().map(|n|n.to_string()).to_vec(),"utilization_upper_percent":(0..=200).collect::<Vec<_>>(),"timing_boundary":"fill entry to fill return; final clock read and publication tail excluded","numeric_record_bytes":std::mem::size_of::<Numeric>(),"active_numeric_storage_bytes":2*std::mem::size_of::<Numeric>()+std::mem::size_of::<Metrics>(),"completed_ring_numeric_limit_bytes":64*std::mem::size_of::<Numeric>()})
+        #[allow(unused_mut)]
+        let mut value = serde_json::json!({"schema":"alive-stream-epochs-v1","run_id":self.run_id,"active":self.active.as_ref().map(|e|e.record.json(true)),"completed":self.completed.iter().filter(|r|r.id>after).map(|r|r.json(true)).collect::<Vec<_>>(),"lifetime":self.lifetime.json(true),"oldest_retained_epoch":oldest.map(|n|n.to_string()),"last_completed_epoch":last.map(|n|n.to_string()),"evicted_epoch_count":self.evicted.to_string(),"retiring_epoch_id":self.active.as_ref().filter(|e|e.record.state=="retiring").map(|e|e.record.id.to_string()),"native_quiescent":self.quiescent(),"coverage_gap":oldest.is_some_and(|n|after.saturating_add(1)<n),"complete":self.quiescent(),"duration_upper_edges_ns":edges().map(|n|n.to_string()).to_vec(),"utilization_upper_percent":(0..=200).collect::<Vec<_>>(),"timing_boundary":"fill entry to fill return; final clock read and publication tail excluded","numeric_record_bytes":std::mem::size_of::<Numeric>(),"active_numeric_storage_bytes":2*std::mem::size_of::<Numeric>()+std::mem::size_of::<Metrics>(),"completed_ring_numeric_limit_bytes":64*std::mem::size_of::<Numeric>()});
+
+        #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+        { value["callback_attribution"] = self.attribution.json(self.quiescent()); }
+        value
     }
 }
 

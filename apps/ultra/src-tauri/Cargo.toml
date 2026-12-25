@@ -10,6 +10,7 @@ default-run = "ultra"
 
 [features]
 telemetry-disabled = []
+callback-attribution = ["dep:libc"]
 
 [lib]
 name = "ultra_desktop"
@@ -28,5 +29,6 @@ tauri-plugin-dialog = "=2.4.2"
 tauri-plugin-single-instance = { version = "=2.3.4", path = "vendor/tauri-plugin-single-instance" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+libc = { version = "=0.2.191", optional = true }
 cpal = { version = "=0.18.2", features = ["pipewire"] }
 gtk = "=0.18.2"

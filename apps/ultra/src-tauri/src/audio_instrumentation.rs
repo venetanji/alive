@@ -38,7 +38,14 @@ unsafe impl GlobalAlloc for GuardedAllocator {
 static ALLOCATOR: GuardedAllocator = GuardedAllocator;
 #[test]
 fn warmed_fill_clock_histogram_publication_allocate_and_free_nothing() {
-    let metrics = Metrics::default();
+    #[allow(unused_mut)]
+    let mut metrics = Metrics::default();
+    #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+    {
+        let context = attribution::Context::new(1, Arc::default());
+        let _ = context.origin();
+        metrics.attribution = Some(context);
+    }
     let mut n = Numeric::default();
     let mut l = [0.25; BLOCK];
     let mut r = [-0.25; BLOCK];
@@ -57,11 +64,24 @@ fn warmed_fill_clock_histogram_publication_allocate_and_free_nothing() {
             || clock.elapsed().as_nanos() as u64,
         );
     }
+    #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+    for _ in 0..attribution::CAPACITY + 2 {
+        let mut clocks = [0, 11_000_000].into_iter();
+        measured_fill(&mut data, &metrics, &mut n, &mut l, &mut r,
+            |_, _, _| black_box(1), || clocks.next().unwrap());
+    }
     GUARDED.with(|g| g.set(false));
     assert_eq!(ALLOCS.with(Cell::get), 0);
     assert_eq!(FREES.with(Cell::get), 0);
     assert_eq!(n.v[CLOCK], 0);
-    assert_eq!(n.v[SAMPLES], 1000);
+    assert_eq!(n.v[SAMPLES], 1000 + if cfg!(all(feature = "callback-attribution", target_os = "linux")) {4098} else {0});
+    #[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+    {
+        let record = metrics.attribution.as_ref().unwrap().store.json(true);
+        assert_eq!(record["stored"], "4096");
+        assert_eq!(record["dropped"], "2");
+        assert_eq!(record["invalid_samples"], "0");
+    }
 }
 #[test]
 #[ignore = "explicit release measurement; no timing acceptance threshold"]
@@ -125,6 +145,103 @@ fn paired_release_overhead() {
                     serde_json::json!({"mode":mode,"frames":frames,"repetition":repetition,"samples":durations.len(),"p50_ns":durations[10000],"p95_ns":durations[19000],"p99_ns":durations[19800],"p999_ns":durations[19980],"max_ns":durations[19999],"source_id":source_id(),"guard_build":true,"render":"fixed fake render; native guard measurement separate"})
                 );
             }
+        }
+    }
+}
+
+#[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+#[test]
+fn callback_attribution_survives_early_return_and_exports_only_after_retirement() {
+    let mut epochs = Epochs::default();
+    let mut l = [0.; BLOCK];
+    let mut r = [0.; BLOCK];
+    let mut data = [0f32; 1024];
+    for epoch_id in 1..=2 {
+        epochs.begin(Identity { requested_buffer_frames: None, rate_hz: RATE,
+            channels: 2, sample_format: "f32".into(), host: "test".into(),
+            device: "test".into(), source_id: source_id(), timing_enabled: true }).unwrap();
+        let metrics = epochs.callback_owner();
+        let _ = metrics.attribution.as_ref().unwrap().origin();
+        metrics.failed.store(true, Ordering::Release);
+        let mut local = Numeric::default();
+        let mut wall = [100, 11_000_100].into_iter();
+        measured_fill(&mut data, &metrics, &mut local, &mut l, &mut r,
+            |_, _, _| panic!("failed callback must return before render"), || wall.next().unwrap());
+        let active = epochs.diagnostics(0);
+        assert!(active["callback_attribution"]["events"].is_null());
+        epochs.retire("stop", false);
+        assert!(!epochs.reap(|| {}));
+        drop(metrics);
+        assert!(epochs.reap(|| {}));
+        let final_record = epochs.diagnostics(0);
+        let attribution = &final_record["callback_attribution"];
+        assert_eq!(attribution["complete"], true);
+        assert_eq!(attribution["stored"], epoch_id.to_string());
+        assert_eq!(attribution["observed"], final_record["lifetime"]["over_buffer_budget_count"]);
+        assert_eq!(attribution["samples"], final_record["lifetime"]["callbacks_entered"]);
+        let row = &attribution["events"][epoch_id - 1];
+        assert_eq!(row[0], epoch_id.to_string());
+        assert_eq!(row[1], "1");
+        assert_eq!(row[5], "100");
+        assert_eq!(row[6], "11000100");
+        assert_eq!(row[9], "0");
+        assert_eq!(row[10], attribution::SILENCED.to_string());
+        assert_eq!(final_record["completed"][epoch_id - 1]["callback_attribution_anchor"]["valid"], true);
+        println!("ATTRIBUTION_TEST_EXPORT={final_record}");
+    }
+}
+
+#[cfg(all(feature = "callback-attribution", target_os = "linux"))]
+#[test]
+#[ignore = "explicit release attribution calibration; no timing acceptance threshold"]
+fn callback_attribution_overhead() {
+    let directory = PathBuf::from(std::env::var_os("ALIVE_MEASUREMENT_OUTPUT").expect("raw output directory"));
+    std::fs::create_dir_all(&directory).unwrap();
+    for repetition in 0..3 {
+        for mode in ["wall_pair", "cpu_pair", "under_budget_observe", "over_budget_append", "full_store_drop", "fill_with_wall", "fill_with_attribution"] {
+            let context = attribution::Context::new(1, Arc::default());
+            let clock = context.origin();
+            let store = context.store.clone();
+            let mut diagnostic_metrics = Metrics::default();
+            diagnostic_metrics.attribution = Some(context);
+            let plain_metrics = Metrics::default();
+            let mut numeric = Numeric::default();
+            let mut left = [0.25; BLOCK];
+            let mut right = [-0.25; BLOCK];
+            let mut data = [0f32; 1024];
+            let sample = attribution::Sample { epoch: 1, ordinal: 1, frames: Some(512), rate: RATE,
+                wall_start: 0, wall_end: 11_000_000, cpu_before: Some(1), cpu_after: Some(500_001),
+                render_calls: 1, native_render_failures: 0, silenced: false };
+            if mode == "full_store_drop" {
+                for _ in 0..attribution::CAPACITY { store.observe(sample, attribution::tid); }
+            }
+            let count = if mode == "over_budget_append" {attribution::CAPACITY} else {20000};
+            let mut durations = Vec::with_capacity(count);
+            for _ in 0..count {
+                let start = clock.elapsed().as_nanos();
+                match mode {
+                    "wall_pair" => { black_box(clock.elapsed()); black_box(clock.elapsed()); }
+                    "cpu_pair" => { black_box(attribution::cpu_ns()); black_box(attribution::cpu_ns()); }
+                    "under_budget_observe" => store.observe(attribution::Sample {wall_end: 500_000, ..sample}, attribution::tid),
+                    "fill_with_wall" | "fill_with_attribution" => measured_fill(black_box(&mut data),
+                        if mode == "fill_with_attribution" { &diagnostic_metrics } else { &plain_metrics },
+                        &mut numeric, &mut left, &mut right, |_, _, _| black_box(1),
+                        || clock.elapsed().as_nanos() as u64),
+                    _ => store.observe(sample, attribution::tid),
+                }
+                durations.push((clock.elapsed().as_nanos() - start) as u64);
+            }
+            let raw = serde_json::json!({"source_id":source_id(),"mode":mode,"repetition":repetition,
+                "duration_ns":durations,"render":"none; diagnostic bookkeeping only",
+                "timing_acceptance":false});
+            let path = directory.join(format!("{mode}-{repetition}.json"));
+            use std::io::Write;
+            std::fs::OpenOptions::new().create_new(true).write(true).open(path).unwrap()
+                .write_all(serde_json::to_vec(&raw).unwrap().as_slice()).unwrap();
+            durations.sort_unstable();
+            println!("ATTRIBUTION_OVERHEAD={}", serde_json::json!({"mode":mode,"repetition":repetition,
+                "samples":count,"p50_ns":durations[count/2],"p99_ns":durations[count*99/100],
+                "max_ns":durations[count-1],"timing_acceptance":false}));
         }
     }
 }
