@@ -1,4 +1,4 @@
-# Ultra desktop builds and releases
+# Alive and Ultra desktop builds and releases
 
 ## Scope and prerequisites
 
@@ -9,20 +9,14 @@ help corpus, Faust compiler, scsynth, Steam publishing or updater service is
 required. The optional JACK diagnostic remains Linux-only; desktop audio uses
 CPAL on every target.
 
-PR #1 and its checkpoint safety/portable-contract fixes are merged on main
-(`821745888794e3b792e76e455962db2d61858755`). The packaging branch includes
-that main history and PR #2 targets main. Verify the combined exact-head CI
-before merging the packaging changes; do not tag an unmerged work branch.
+## Early alpha
 
-## 0.1.0-rc.1 readiness
-
-The prerelease candidate includes review fixes for scoped Stop under queued Gain
-edits, native application Quit through document flush/save/cancel, macOS app-wide
-menus, shared-editor event/history ordering, complete locked dependency notices
-and unchanged-status cable redraws. Cargo, Cargo.lock and Tauri share the exact
-version `0.1.0-rc.1`. Passing PR checks do not prove release signing: tag builds
-must still pass the protected signing environment, notarization and all package
-checks before publication. Do not overwrite an existing tag or release.
+The proposed first tag is `v0.1.0-alpha.1`. Confirm it against
+`python3 apps/ultra/scripts/release.py check-version` before tagging.
+The public packages use standalone mode on all platforms. They contain no
+Live resources. Native instrument import and playback use the separate
+[opt-in Linux build](../apps/ultra/LIVE_LIBRARY.md). Never upload local
+libraries, private evidence or developer snapshots to a release.
 
 ## Builds
 
@@ -65,7 +59,11 @@ the complete unfiltered locked Rust dependency inventory and exact bundled notic
 bytes, builds
 the real native engine, checks the shared ABI with a sounding Faust voice,
 note termination and stop/restart, runs Rust tests and builds the installer.
-Artifacts are uploaded as `ultra-<Rust target>` for 14 days with SHA256 manifests.
+Artifacts are uploaded as `desktop-<Rust target>` for 14 days with SHA256 manifests.
+A read-only job checks all eight receipts against ten exact filenames and
+digests, including the committed version. Both manual runs and tag builds
+produce a `verified-desktop` artifact for seven days. Only the push of a
+matching version tag publishes that set to GitHub Releases.
 The separate manual Ultra CI retains its browser/contracts/CPAL loopback gates.
 
 Build dependencies: Rust 1.85.1, CMake 3.31.6, Python 3.12.10, Node 22.20.0,
@@ -95,21 +93,30 @@ override rather than silently changing that development command into a release.
 
 ## Tag-triggered publication
 
-1. Merge and verify the packaging PR on main; the checkpoint cleanup is already merged.
-2. Set the same desired SemVer in Cargo.toml and tauri.conf.json; update Cargo.lock
-   with Cargo if the package version changes. Commit and pass CI.
-3. An authorized maintainer pushes exactly `v<committed version>`, e.g.
-   `v0.1.0` or `v0.2.0-rc.1`. This document does not create a tag.
-4. The tag must point to a commit reachable from main. All four package jobs run.
-5. Only after every job succeeds, a write-scoped publish job verifies five
-   installers and four checksums, creates a draft release with assets and then
-   publishes it. A hyphenated prerelease version creates a GitHub prerelease.
+1. Set the same SemVer in both apps' Cargo.toml and tauri.conf.json.
+   Update both Cargo lockfiles and check the notices. Merge to main.
+2. Run the manual desktop and Ultra CI workflows against that commit.
+   Check each job, including the packaged session probes, signing setup
+   and dependency notices. Manual packages are for testing only.
+3. On the reviewed main commit an authorized maintainer can run the following
+   to publish. Pushing this tag starts signing and public distribution.
 
-Manual dispatch only builds. No `release: published` trigger is used, avoiding
-double builds. Existing releases are not overwritten. If creation succeeds but
-final publication fails, inspect the draft and its assets before retrying; the
-workflow intentionally refuses to clobber it. No release tags, merges or
-repository secret changes are performed by this implementation.
+```sh
+git fetch origin main --tags
+test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" || exit 1
+tag="v$(python3 apps/ultra/scripts/release.py check-version)"
+python3 apps/ultra/scripts/release.py check-version --tag "$tag" &&
+  git tag -a "$tag" -m "Alive and Ultra $tag" &&
+  git push origin "refs/tags/$tag"
+```
+
+A version mismatch or a commit outside main stops the job. Only macOS tag
+builds enter the signing environment. After all four targets and the
+combined checks pass, the publish job rechecks the tag commit and SHA256SUMS,
+creates a draft with ten installers and the combined checksums and publishes
+it. A hyphenated version is a prerelease. Existing releases are preserved.
+If upload or publication is interrupted, inspect the draft and verify its
+assets before resuming. Never force an existing tag.
 
 ## macOS signing/notarization setup
 

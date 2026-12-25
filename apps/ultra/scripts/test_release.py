@@ -286,6 +286,30 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 release.verify_notice_resources(package)
 
+    def test_final_inventory_binds_both_products_to_the_exact_tag(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            dist = root/'dist'
+            ver = '0.1.0-alpha.1'
+            for target, (_, _, _, suffixes) in release.TARGETS.items():
+                bundle = root/target
+                bundle.mkdir()
+                for suffix in suffixes:
+                    (bundle/('installer.' + suffix)).write_bytes(target.encode())
+                for product in release.PRODUCTS:
+                    release.collect_artifacts(bundle, dist, target, ver, product)
+            with self.assertRaises(ValueError):
+                release.verify_distribution(dist, '0.1.0')
+            release.verify_distribution(dist, ver)
+            sums = dist/'SHA256SUMS.txt'
+            self.assertEqual(len(sums.read_text().splitlines()), 10)
+            sums.unlink()
+            package = next(dist.glob('*.exe'))
+            package.write_bytes(b'wrong')
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                release.verify_distribution(dist, ver)
+            self.assertFalse(sums.exists())
+
     def test_artifact_validation(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)

@@ -138,9 +138,36 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  verify:
+    name: Verify both apps on all four targets
+    needs: packages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: desktop-*
+          path: dist/desktop
+          merge-multiple: true
+      - name: Check exact package names, versions and SHA-256 receipts
+        run: |
+          python3 apps/ultra/scripts/release.py verify-distribution
+          (cd dist/desktop && sha256sum --check SHA256SUMS.txt)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-desktop
+          path: |
+            dist/desktop/Alive-*
+            dist/desktop/Ultra-*
+            dist/desktop/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: Publish complete tag release
-    needs: packages
+    needs: verify
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
@@ -148,17 +175,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: desktop-*
+          name: verified-desktop
           path: dist
-          merge-multiple: true
-      - name: Verify artifact inventory and checksums
-        working-directory: dist
-        run: |
-          test "$(find . -maxdepth 1 -name 'SHA256SUMS-*.txt' | wc -l)" -eq 8
-          test "$(find . -maxdepth 1 -name 'Ultra-*' | wc -l)" -eq 5
-          test "$(find . -maxdepth 1 -name 'Alive-*' | wc -l)" -eq 5
-          cat SHA256SUMS-*.txt > SHA256SUMS.txt
-          sha256sum --check SHA256SUMS.txt
+      - name: Verify downloaded release assets
+        run: (cd dist && sha256sum --check SHA256SUMS.txt)
       - name: Create release only after all platforms succeed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -170,8 +190,10 @@ jobs:
             echo 'Release already exists; refusing to replace its assets.' >&2
             exit 1
           fi
+          test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$GITHUB_SHA"
           args=()
           [[ "$RELEASE_TAG" == *-* ]] && args+=(--prerelease)
           gh release create "$RELEASE_TAG" dist/Ultra-* dist/Alive-* dist/SHA256SUMS.txt \
-            --verify-tag --draft --title "Alive and Ultra $RELEASE_TAG" --generate-notes "${args[@]}"
+            --verify-tag --draft --title "Alive and Ultra $RELEASE_TAG" --generate-notes "${args[@]}" \
+            --notes "Install Alive for sessions and Ultra for patch editing. Both run standalone. [Setup and optional Live import](https://venetanji.github.io/alive/). Windows installers are unsigned. Verify downloads against SHA256SUMS.txt."
           gh release edit "$RELEASE_TAG" --draft=false

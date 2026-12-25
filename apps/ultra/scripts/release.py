@@ -140,6 +140,29 @@ def collect_artifacts(bundle, output, target, ver, product='ultra'):
     (output/f'SHA256SUMS-{product}-{target}.txt').write_text(''.join(f'{digest(p)}  {p.name}\n' for p in copied))
     return copied
 
+def verify_distribution(folder, ver):
+    """Match every host's receipts to exactly the packages this version ships."""
+    expected = set()
+    combined = []
+    for target, (_, _, _, suffixes) in TARGETS.items():
+        for product, (_, label) in PRODUCTS.items():
+            receipt = folder/f'SHA256SUMS-{product}-{target}.txt'
+            expected.add(receipt.name)
+            lines = []
+            for suffix in suffixes:
+                package = folder/f'{label}-{ver}-{target}.{suffix}'
+                if package.is_symlink() or not package.is_file() or not package.stat().st_size:
+                    raise ValueError('Missing or empty package: ' + package.name)
+                expected.add(package.name)
+                lines.append(f'{digest(package)}  {package.name}')
+            if receipt.is_symlink() or not receipt.is_file() or receipt.read_text().splitlines() != lines:
+                raise ValueError('Missing or incorrect checksum receipt: ' + receipt.name)
+            combined.extend(lines)
+    if {p.name for p in folder.iterdir()} != expected:
+        raise ValueError('Unexpected files in desktop distribution')
+    (folder/'SHA256SUMS.txt').write_text(''.join(line + '\n' for line in sorted(combined)), encoding='ascii')
+
+
 def verify_notice_resources(package):
     """Require exact committed notices inside the extracted/staged package."""
     notices = {
@@ -291,7 +314,7 @@ def verify_packages(bundle, target, product='ultra'):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['check-version', 'build', 'collect'])
+    parser.add_argument('command', choices=['check-version', 'build', 'collect', 'verify-distribution'])
     parser.add_argument('--target', choices=TARGETS)
     parser.add_argument('--product', choices=['all', *PRODUCTS], default='all')
     parser.add_argument('--tag')
@@ -299,6 +322,9 @@ def main():
     ver = version(args.tag)
     if args.command == 'check-version':
         print(ver)
+        return
+    if args.command == 'verify-distribution':
+        verify_distribution(ROOT/'dist/desktop', ver)
         return
     if not args.target:
         parser.error('--target is required')
@@ -314,7 +340,8 @@ def main():
     prepare_dependencies()
     validate_notices()
     build = APP/'build'
-    configure = ['cmake', '-S', APP, '-B', build, '-DCMAKE_BUILD_TYPE=Release', '-DULTRA_BUILD_MERGED_ARCHIVE=OFF']
+    configure = ['cmake', '-S', APP, '-B', build, '-DCMAKE_BUILD_TYPE=Release', '-DULTRA_BUILD_MERGED_ARCHIVE=OFF',
+                 '-DULTRA_EXTERNAL_DEVICE_EXPERIMENTAL=OFF', '-DULTRA_ALIVE_NATIVE_TEST=OFF']
     if system == 'Windows':
         configure += ['-G', 'Visual Studio 17 2022', '-A', 'x64']
     if system == 'Darwin':
