@@ -92,13 +92,18 @@ pub(super) fn prepare(
         schedule: PreparedWorkspaces::default(),
     };
     let mut drum_frames = 0_usize;
+    let mut pad_labels = None;
     for (track, reference) in references {
-        let device = super::prepare::prepare_device(reference, path, track).map_err(|e| {
+        let mut device = super::prepare::prepare_device(reference, path, track).map_err(|e| {
             format!(
                 "Track '{}' instance '{}': {e}",
                 project.tracks[track].name, reference.instance_id
             )
         })?;
+        if let Some(rack) = &mut device.manifest.drum_rack {
+            pad_labels.get_or_insert_with(super::drum_rack::PadLabels::installed)
+                .apply(&device.path, &reference.source_sha256, rack);
+        }
         drum_frames += device.drum_samples.iter().map(|s| s.len() / 2).sum::<usize>();
         if drum_frames > 32_000_000 {
             return Err("Drum Racks exceed 32 million stereo frames in this session".into());

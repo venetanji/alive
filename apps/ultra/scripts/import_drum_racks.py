@@ -305,7 +305,21 @@ def write_asset(samples, assets):
     return str(path), digest, peak > 1
 
 
-def build_kit(xml, name, core, assets, ffmpeg):
+def pad_label(branch):
+    # Live shows the chain name, then the instrument's own title. Effects
+    # and deeper sample layers must not replace a named outer instrument.
+    name = (value(branch, 'Name') or '').strip()
+    if name:
+        return name
+    for device in branch.findall('DevicePresets/*/Device/*'):
+        if device.tag in {'InstrumentGroupDevice', 'OriginalSimpler', 'DrumCell'} and flag(device, 'On', True):
+            name = (value(device, 'UserName') or '').strip()
+            if name:
+                return name
+    return None
+
+
+def build_kit(xml, name, core, assets, ffmpeg, *, legacy_names=None):
     groups = [node for node in xml.iter('GroupDevicePreset') if node.find('Device/DrumGroupDevice') is not None]
     if xml.tag != 'Ableton' or xml.get('MajorVersion') != '5' or len(groups) != 1:
         raise ValueError('expected one supported Live Drum Rack preset')
@@ -353,11 +367,14 @@ def build_kit(xml, name, core, assets, ffmpeg):
             choke = int(value(zone, 'ChokeGroup', '0'))
             if not 0 <= send <= 127 or not 0 <= choke <= 16:
                 raise ValueError('invalid child note or choke group')
+            label = pad_label(branch)
             layer_count = len(layers[note])
             for sample_name, pcm, gate in render_branch(
                     branch, send, rack_gain, rack_pan,
                     lambda ref, *args: render_layer(ref, core, ffmpeg, *args), issues):
-                layers[note].append((value(branch, 'Name') or sample_name, pcm, gate, choke))
+                if legacy_names is not None and not layers[note]:
+                    legacy_names[note] = ascii_name(value(branch, 'Name') or sample_name)
+                layers[note].append((label or sample_name, pcm, gate, choke))
             if len(layers[note]) == layer_count:
                 omitted.append(f'Note {note}: no supported active sample layer.')
         except (OSError, ValueError, OverflowError, subprocess.SubprocessError) as error:
@@ -412,16 +429,55 @@ def build_kit(xml, name, core, assets, ffmpeg):
                        limitations=limitations)
 
 
-def import_kit(path, core, destination, assets, ffmpeg):
-    patch, report = build_kit(read_preset(path), path.stem, core, assets, ffmpeg)
+def encoded_device(patch, stem, destination):
+    encoded = (json.dumps(patch, sort_keys=True, separators=(',', ':')) + '\n').encode()
+    digest = hashlib.sha256(encoded).hexdigest()
+    filename = ascii_name(stem).replace('\\', '-').replace('/', '-')
+    return destination / f"{filename} [{digest[:12]}].ultra", digest, encoded
+
+
+def import_kit(path, core, destination, assets, ffmpeg, *, preserve_installed=False):
+    legacy = {} if preserve_installed else None
+    patch, report = build_kit(read_preset(path), path.stem, core, assets, ffmpeg, legacy_names=legacy)
     if patch['drumRack']['pads']:
-        encoded = (json.dumps(patch, sort_keys=True, separators=(',', ':')) + '\n').encode()
-        digest = hashlib.sha256(encoded).hexdigest()
-        filename = ascii_name(path.stem).replace('\\', '-').replace('/', '-')
-        device_path = destination / f"{filename} [{digest[:12]}].ultra"
+        device_path, digest, encoded = encoded_device(patch, path.stem, destination)
+        if legacy and not device_path.exists():
+            # Existing projects pin both path and content. Reuse only an exact
+            # previous import and put its presentation overrides in the catalog.
+            labels = {}
+            for pad in patch['drumRack']['pads']:
+                if pad['name'] != legacy[pad['note']]:
+                    labels[str(pad['note'])] = pad['name']
+                    pad['name'] = legacy[pad['note']]
+            if labels:
+                old, sha, data = encoded_device(patch, path.stem, destination)
+                if old.is_file() and old.stat().st_size == len(data) and old.read_bytes() == data:
+                    canonical = json.dumps(patch, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+                    report.update(device=str(old), sha256=sha, padNames=labels,
+                                  sourceSha256=hashlib.sha256(canonical.encode()).hexdigest())
+                    return report
         write_private(device_path, encoded)
         report.update(device=str(device_path), sha256=digest)
     return report
+
+
+def write_inventory(path, seen, *, merge=False):
+    # A targeted refresh must not discard display labels for other kits.
+    if merge and path.is_file():
+        if path.stat().st_size > 4 * 1024 * 1024:
+            raise ValueError('Drum Rack inventory exceeds 4 MiB')
+        previous = json.loads(path.read_bytes())['kits']
+        updated = {item.get('device') for item in seen if item.get('device')}
+        sources = {item['source'] for item in seen if 'source' in item}
+        seen = [item for item in previous if item.get('device') not in updated
+                and item.get('source') not in sources] + seen
+    totals = defaultdict(int)
+    for report in seen:
+        totals[report['fidelity']] += 1
+    summary = dict(racks=len(seen), fidelity=dict(totals), sourcePads=sum(r['sourcePads'] for r in seen),
+                   importedPads=sum(r['importedPads'] for r in seen))
+    write_private(path, (json.dumps(dict(summary=summary, kits=seen), indent=2) + '\n').encode())
+    return summary
 
 
 def main():
@@ -436,6 +492,8 @@ def main():
     parser.add_argument('--ffmpeg', default='ffmpeg')
     options = parser.parse_args()
     core, destination, assets = map(Path.resolve, (options.core, options.output, options.assets))
+    installed = destination == (DEFAULT_DATA / 'devices/Drum Racks').resolve()
+    catalog = (DEFAULT_DATA / 'presets/drum-racks-inventory.json').resolve()
     if not shutil.which(options.ffmpeg):
         parser.error(f'FFmpeg executable not found: {options.ffmpeg}')
     if options.rack:
@@ -447,13 +505,18 @@ def main():
                 raise ValueError('preset file does not exist or is not a regular file')
             if not (core / 'Samples').is_dir():
                 raise ValueError(f'missing installed Core Library Samples directory: {core / "Samples"}')
-            report = import_kit(path, core, destination, assets, options.ffmpeg)
+            report = import_kit(path, core, destination, assets, options.ffmpeg, preserve_installed=installed)
             if 'device' not in report:
                 limitations = report['limitations']
                 unsupported = [item for item in limitations if item.startswith('Unsupported device omitted:')]
                 skipped = [item for item in limitations if item.startswith(('Note ', 'Unassigned pad:'))]
                 detail = ' '.join(unsupported or skipped[:1]) or 'No sample layers found.'
                 raise ValueError(f'no playable sample pads. {detail}')
+            if 'padNames' in report:
+                racks = core / 'Racks/Drum Racks'
+                if path.is_relative_to(racks):
+                    report['source'] = str(path.relative_to(racks))
+                write_inventory(catalog, [report], merge=True)
         except (OSError, EOFError, ValueError, ET.ParseError) as error:
             parser.exit(2, f'{parser.prog}: {path.name}: {error}\n')
         print(json.dumps({'device': report['device']}))
@@ -469,18 +532,14 @@ def main():
         try:
             if not path.resolve().is_relative_to(racks):
                 raise ValueError('preset file is outside the installed rack directory')
-            report = import_kit(path, core, destination, assets, options.ffmpeg)
+            report = import_kit(path, core, destination, assets, options.ffmpeg, preserve_installed=installed)
         except (OSError, EOFError, ValueError, ET.ParseError) as error:
             report = dict(name=path.stem, fidelity='omitted', sourcePads=0, importedPads=0,
                           limitations=[str(error)])
         seen.append(report)
         report['source'] = str(path.relative_to(racks))
-    totals = defaultdict(int)
-    for report in seen:
-        totals[report['fidelity']] += 1
-    summary = dict(racks=len(seen), fidelity=dict(totals), sourcePads=sum(r['sourcePads'] for r in seen),
-                   importedPads=sum(r['importedPads'] for r in seen))
-    write_private(options.report.resolve(), (json.dumps(dict(summary=summary, kits=seen), indent=2) + '\n').encode())
+    report_path = options.report.resolve()
+    summary = write_inventory(report_path, seen, merge=bool(options.name) and installed and report_path == catalog)
     print(json.dumps(summary, sort_keys=True))
 
 

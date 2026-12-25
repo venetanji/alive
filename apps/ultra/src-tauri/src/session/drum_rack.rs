@@ -40,6 +40,56 @@ pub(crate) struct Rack {
     pub pads: Vec<Pad>,
     pub limitations: Vec<String>,
 }
+// Library upgrades must leave saved rack paths and source fingerprints intact.
+// Only override the view for an exact legacy import. New imports carry the
+// instrument labels directly in the patch.
+#[derive(Default, Deserialize)]
+pub(super) struct PadLabels {
+    kits: Vec<KitLabels>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KitLabels {
+    device: Option<std::path::PathBuf>,
+    source_sha256: Option<String>,
+    #[serde(default)]
+    pad_names: std::collections::HashMap<u8, String>,
+}
+
+impl PadLabels {
+    pub(super) fn installed() -> Self {
+        use std::{env::var_os, fs::File, io::Read, path::PathBuf};
+        let path = var_os("ALIVE_DRUM_RACK_INVENTORY").map(PathBuf::from).or_else(|| {
+            let home = var_os("XDG_DATA_HOME").map(PathBuf::from)
+                .or_else(|| var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
+            Some(home.join("alive/presets/drum-racks-inventory.json"))
+        });
+        let load = || {
+            let file = File::open(path?).ok()?;
+            let meta = file.metadata().ok()?;
+            const LIMIT: u64 = 4 * 1024 * 1024;
+            if !meta.is_file() || meta.len() > LIMIT { return None; }
+            let mut data = Vec::new();
+            file.take(LIMIT + 1).read_to_end(&mut data).ok()?;
+            if data.len() as u64 > LIMIT { return None; }
+            serde_json::from_slice(&data).ok()
+        };
+        load().unwrap_or_default()
+    }
+
+    pub(super) fn apply(&self, path: &Path, fingerprint: &str, rack: &mut Rack) {
+        let Some(kit) = self.kits.iter().find(|kit| kit.device.as_deref() == Some(path)
+            && kit.source_sha256.as_deref() == Some(fingerprint)) else { return };
+        for pad in &mut rack.pads {
+            if let Some(label) = kit.pad_names.get(&pad.note) {
+                if !label.trim().is_empty() && label.len() <= 256 && !label.chars().any(char::is_control) {
+                    pad.name.clone_from(label);
+                }
+            }
+        }
+    }
+}
+
 impl Rack {
     pub(crate) fn validate(&self, graph: &canvas::NativeGraph, manifest: &canvas::device::HostManifest) -> Result<(), String> {
         let nodes=&graph.nodes[..graph.node_count as usize];
@@ -149,6 +199,23 @@ pub(super) fn install(prepared:&super::PreparedSession,config:&native::ConfigV4)
         }
     }
     Ok(())
+}
+
+#[test]
+fn legacy_labels_require_same_path_and_source_and_only_touch_mapped_notes() {
+    let catalog: PadLabels = serde_json::from_value(serde_json::json!({"kits":[
+        {"device":"kit.ultra","sourceSha256":"source","padNames":{"36":"Bass Drum","37":"\n","38":"Other"}}
+    ]})).unwrap();
+    let mut rack = Rack { version: 1, limitations: vec![], pads: [36, 37].map(|note| Pad {
+        note, name: note.to_string(), choke: 0, gate: false, sample: String::new(), sha256: String::new(),
+    }).to_vec() };
+    catalog.apply(Path::new("other.ultra"), "source", &mut rack);
+    catalog.apply(Path::new("kit.ultra"), "edited", &mut rack);
+    assert_eq!(rack.pads[0].name, "36");
+    catalog.apply(Path::new("kit.ultra"), "source", &mut rack);
+    assert_eq!(rack.pads[0].name, "Bass Drum");
+    assert_eq!(rack.pads[1].name, "37");
+    assert_eq!(rack.pads.len(), 2);
 }
 
 #[test]

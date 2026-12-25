@@ -984,6 +984,13 @@ fn installed_drum_racks_load_through_session_host() {
         saved.score.tracks[0].chain = workspaces::ChainV4::Midi { instrument: Some(reference) };
         let prepared = prepare(&saved, &template.origin).unwrap_or_else(|e| panic!("{path}: {e}"));
         assert_eq!(prepared.devices[0].drum_samples.len() as u64, kit["importedPads"].as_u64().unwrap());
+        if let Some(labels) = kit["padNames"].as_object() {
+            let rack = prepared.devices[0].manifest.drum_rack.as_ref().unwrap();
+            for (note, name) in labels {
+                let pad = rack.pads.iter().find(|p| p.note.to_string() == *note).unwrap();
+                assert_eq!(pad.name, name.as_str().unwrap(), "{path} note {note}");
+            }
+        }
         host.install(prepared).unwrap_or_else(|e| panic!("{path}: {e}"));
         count += 1;
     }

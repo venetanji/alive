@@ -50,6 +50,33 @@ class DrumRackImportTest(unittest.TestCase):
             self.assertEqual(report['fidelity'], 'sample approximation')
             self.assertTrue(any('Eq8' in warning for warning in patch['drumRack']['limitations']))
 
+    def test_chain_then_outer_instrument_before_sample_name(self):
+        branch = ET.fromstring("""<DrumBranchPreset><Name Value="  "/><DevicePresets>
+          <Preset><Device><Eq8><UserName Value="Color"/></Eq8></Device></Preset>
+          <Preset><Device><InstrumentGroupDevice><UserName Value="Bass Drum"/></InstrumentGroupDevice></Device>
+          <BranchPresets><InstrumentBranchPreset><DevicePresets><Preset><Device>
+          <OriginalSimpler><UserName Value="Deep layer"/></OriginalSimpler>
+          </Device></Preset></DevicePresets></InstrumentBranchPreset></BranchPresets>
+          </Preset></DevicePresets></DrumBranchPreset>""")
+        self.assertEqual(drum.pad_label(branch), 'Bass Drum')
+        branch.find('Name').set('Value', 'My kick')
+        self.assertEqual(drum.pad_label(branch), 'My kick')
+        branch.find('Name').set('Value', '')
+        branch.find('.//InstrumentGroupDevice/UserName').set('Value', '')
+        self.assertIsNone(drum.pad_label(branch))
+
+    def test_targeted_refresh_keeps_labels_for_other_kits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / 'catalog.json'
+            first = dict(device='one', padNames={'36': 'Kick'}, fidelity='sample-only',
+                         sourcePads=1, importedPads=1)
+            second = dict(first, device='two', padNames={'37': 'Rimshot'})
+            drum.write_inventory(path, [first, second])
+            changed = dict(first, padNames={'36': 'Bass Drum'})
+            summary = drum.write_inventory(path, [changed], merge=True)
+            self.assertEqual(summary['racks'], 2)
+            self.assertCountEqual(json.loads(path.read_bytes())['kits'], [changed, second])
+
     def test_direct_import_reports_one_content_addressed_device(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -83,6 +110,18 @@ class DrumRackImportTest(unittest.TestCase):
             self.assertEqual([pad['note'] for pad in patch['drumRack']['pads']], [36])
             self.assertTrue(any(item.startswith('Unassigned pad:') for item in patch['drumRack']['limitations']))
             self.assertFalse((root / 'report.json').exists())
+
+            rack.write_text(rack.read_text().replace('<OriginalSimpler>',
+                '<OriginalSimpler><UserName Value="Bass Drum"/>'))
+            existing = drum.import_kit(rack, core, device.parent, root / 'assets', 'ffmpeg',
+                                       preserve_installed=True)
+            self.assertEqual(existing['padNames'], {'36': 'Bass Drum'})
+            self.assertEqual(existing['device'], str(device))
+            self.assertEqual(device.read_bytes(), encoded)
+            self.assertEqual(list(device.parent.glob('*.ultra')), [device])
+            fresh = drum.import_kit(rack, core, root / 'fresh', root / 'assets', 'ffmpeg')
+            patch = json.loads(pathlib.Path(fresh['device']).read_bytes())
+            self.assertEqual(patch['drumRack']['pads'][0]['name'], 'Bass Drum')
 
             rack.write_text('<Ableton MajorVersion="5"/>')
             result = subprocess.run(cmd, text=True, capture_output=True, timeout=15)
