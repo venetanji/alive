@@ -5,7 +5,7 @@ cd "$ROOT"
 
 # Node executes the existing tests, including the controller's asynchronous IPC
 # boundary tests. No JavaScript timer is accepted as native audio evidence.
-node --test apps/ultra/ui/*.test.mjs apps/ultra/ui/components/*.test.mjs \
+node --test apps/ultra/scripts/import*.test.mjs apps/ultra/ui/*.test.mjs apps/ultra/ui/components/*.test.mjs \
   apps/ultra/ui/live-profiles/analog/*.test.mjs apps/ultra/ui/live-profiles/electric/*.test.mjs
 python3 -m unittest discover -s apps/ultra/tests -p test_import_live_library.py
 python3 -m unittest discover -s apps/ultra/tests -p test_stream_measurement.py

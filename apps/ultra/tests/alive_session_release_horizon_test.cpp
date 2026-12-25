@@ -19,6 +19,7 @@ MEMBER_TAG(Optional, optional_);
 MEMBER_TAG(PlacementScheduled, placement_scheduled_);
 MEMBER_TAG(PlacementOptional, placement_optional_);
 MEMBER_TAG(Data, midi_);
+MEMBER_TAG(NativeDevices, workspace_native_devices_);
 MEMBER_TAG(Prove, midi_prove);
 MEMBER_TAG(Bank, midi_bank_);
 MEMBER_TAG(Preview, midi_enabled_);
@@ -64,8 +65,24 @@ struct Fixture {
     c.placements[0] = {0, 0, 0, 0, 0, 4096, 0, 4096, 0, 4096};
     assert(owner->configure_v4(c, nullptr, 0, *workspace));
     auto& data = (*owner).*access(Data{});
-    assert(((*owner).*access(Prove{}))(data->banks[0], false,
-      ultra::workspace_admission::ReleaseBounds{release}));
+    // Model a retained instrument with outstanding notes in the active
+    // bank. Keep the render fixture graph-free after computing its proof.
+    auto& candidate = data->banks[0];
+    auto& active = data->banks[1];
+    auto& config = candidate.config;
+    config.device_count = 1;
+    config.tracks[0].instrument = 0;
+    auto& instrument = config.devices[0];
+    instrument.kind = instrument.revision = instrument.note_node = 1;
+    instrument.output_channels = instrument.output_layout = 2;
+    active.config = config;
+    active.base_regular.reset[0][0] = release;
+    data->active.store(1);
+    (*owner).*access(NativeDevices{}) = 1;
+    assert(((*owner).*access(Prove{}))(candidate, false));
+    config = c;
+    (*owner).*access(NativeDevices{}) = 0;
+    data->active.store(selected_bank);
     data->banks[1] = data->banks[0];
     (*owner).*access(Bank{}) = selected_bank;
     (*owner).*access(Preview{}) = bool(variant & 2);

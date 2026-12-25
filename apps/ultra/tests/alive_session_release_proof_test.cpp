@@ -14,6 +14,9 @@ template<class Tag, auto Member> struct Access {
   template struct Access<Name, &Session::member>
 MEMBER_TAG(Data, midi_);
 MEMBER_TAG(Prove, midi_prove);
+#ifndef ALIVE_RELEASE_BASELINE
+MEMBER_TAG(NativeDevices, workspace_native_devices_);
+#endif
 MEMBER_TAG(Configure, midi_configure);
 #undef MEMBER_TAG
 
@@ -46,7 +49,18 @@ bool prove(Session& owner, Bank& bank, bool require_preview, const ReleaseBounds
   (void)release;
   return (owner.*access(Prove{}))(bank, require_preview);
 #else
-  return (owner.*access(Prove{}))(bank, require_preview, release);
+  // midi_prove now derives release work from the previously active bank.
+  auto& data = *(owner.*access(Data{}));
+  data.active.store(&bank == &data.banks[0] ? 1 : 0);
+  auto& active = data.banks[data.active.load()];
+  active.config = bank.config;
+  unsigned native = 0;
+  for (unsigned t = 0; t < bank.config.track_count; ++t) {
+    active.base_regular.reset[t][0] = release[t];
+    if (release[t]) native |= 1u << bank.config.tracks[t].instrument;
+  }
+  owner.*access(NativeDevices{}) = native;
+  return (owner.*access(Prove{}))(bank, require_preview);
 #endif
 }
 
@@ -93,7 +107,12 @@ void preview_refusal() {
   assert(bank.launch_admitted && !bank.preview_admitted);
   assert(bank.base_launch.future[0][1024] == 55);
   assert(bank.launch.future == bank.base_launch.future);
-  assert(bank.regular.future == bank.base_regular.future);
+  // A native root may still preview in regular playback when launch
+  // preview exceeds the window. Only that schedule gets the allowance.
+  assert(bank.regular_preview_admitted);
+  for (unsigned w = 0; w <= 1024; ++w)
+    for (unsigned m = 0; m < 5; ++m)
+      assert(bank.regular.future[m][w] == bank.base_regular.future[m][w] + (m == 0 && w ? 10 : 0));
   assert(prove(*owner, bank, false, ReleaseBounds{4}));
   assert(!bank.preview_admitted && bank.base_launch.reset[0][0] == 4);
 }
