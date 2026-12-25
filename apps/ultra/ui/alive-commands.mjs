@@ -40,6 +40,7 @@ export function shortcutCommand(event,{native=true}={}){
 
 export function mountCommandMenus({doc,park=()=>{},native=true}){
   const nav=doc.getElementById('application-menus');if(!nav)return{dispose(){}};
+  const popup=doc.getElementById('application-menu');
   const file=doc.getElementById('file-menu'),menus=[file].filter(Boolean),rows=[];
   if(!native)for(const id of NATIVE_TARGETS){const target=doc.getElementById(id);if(target){target.disabled=true;target.setAttribute('data-native-unavailable','');target.setAttribute('data-help','Available in the native Alive app.');target.title='Available in the native Alive app.';}}
   for(const command of COMMANDS.filter(c=>c.menu==='File')){
@@ -74,7 +75,18 @@ export function mountCommandMenus({doc,park=()=>{},native=true}){
     const summary=details.querySelector('summary');summary?.setAttribute('aria-expanded','false');summary?.addEventListener('pointerdown',park);
     details.addEventListener('toggle',()=>{summary?.setAttribute('aria-expanded',String(details.open));if(!details.open)return;for(const other of menus)if(other!==details)other.open=false;update();});
   }
+  function closePopup(focus=false){
+    if(!popup?.open)return;
+    popup.open=false;
+    for(const menu of menus)menu.open=false;
+    if(focus)popup.querySelector('summary')?.focus();
+  }
+  const popupToggle=popup?.querySelector('summary');
+  popupToggle?.addEventListener('pointerdown',park);
+  const popupClick=event=>{if(event.target.closest?.('button'))closePopup(true);};
+  popup?.addEventListener('click',popupClick);
   function keydown(event){
+    if(event.key==='Escape'&&popup?.open&&!menus.some(menu=>menu.open&&menu.contains(event.target))){event.preventDefault();event.stopPropagation();closePopup(true);return;}
     const details=menus.find(menu=>menu.open&&menu.contains(event.target));if(!details)return;
     const summary=details.querySelector('summary');
     if(event.key==='Escape'){event.preventDefault();event.stopPropagation();details.open=false;summary.focus();return;}
@@ -82,8 +94,17 @@ export function mountCommandMenus({doc,park=()=>{},native=true}){
     const buttons=Array.from(details.querySelectorAll('button')).filter(button=>!button.disabled);if(!buttons.length)return;
     event.preventDefault();const index=buttons.indexOf(doc.activeElement),next=event.key==='Home'?0:event.key==='End'?buttons.length-1:event.key==='ArrowDown'?(index+1)%buttons.length:(index<=0?buttons.length-1:index-1);buttons[next].focus();
   }
-  function pointerdown(event){for(const menu of menus)if(menu.open&&!menu.contains(event.target))menu.open=false;}
-  function focusin(event){for(const menu of menus)if(menu.open&&!menu.contains(event.target))menu.open=false;}
+  let pressedSummary=null;
+  function pointerdown(event){
+    pressedSummary=event.target.closest?.('summary');
+    if(popup?.open&&!popup.contains(event.target))closePopup();
+    if(pressedSummary&&nav.contains(pressedSummary))return;
+    for(const menu of menus)if(menu.open&&!menu.contains(event.target))menu.open=false;}
+  function focusin(event){
+    const clickingSummary=event.target===pressedSummary;
+    pressedSummary=null;
+    if(clickingSummary)return;
+    if(popup?.open&&!popup.contains(event.target))closePopup();for(const menu of menus)if(menu.open&&!menu.contains(event.target))menu.open=false;}
   doc.addEventListener('keydown',keydown,true);doc.addEventListener('pointerdown',pointerdown,true);doc.addEventListener('focusin',focusin,true);
-  return{update,dispose(){doc.removeEventListener('keydown',keydown,true);doc.removeEventListener('pointerdown',pointerdown,true);doc.removeEventListener('focusin',focusin,true);}};
+  return{update,dispose(){popupToggle?.removeEventListener('pointerdown',park);popup?.removeEventListener('click',popupClick);doc.removeEventListener('keydown',keydown,true);doc.removeEventListener('pointerdown',pointerdown,true);doc.removeEventListener('focusin',focusin,true);}};
 }

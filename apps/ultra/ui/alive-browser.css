@@ -50,3 +50,36 @@
 #workspace-browser .browser-preview button{width:auto;min-height:19px;height:19px;margin:0;padding:0 4px;font-size:10px}
 @container(max-width:310px){.browser-body{grid-template-columns:109px minmax(0,1fr)}#workspace-browser .browser-category{font-size:10px}}
 @container(max-height:330px){.browser-filters,.browser-preview{display:none}.browser-status{min-height:16px;height:16px}.browser-selection{padding:2px 5px}.browser-description{max-height:16px;min-height:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.browser-toolbar{padding:3px}.browser-results-heading{padding:2px 5px}}
+
+.browser-result[aria-level="2"]{padding-inline-start:18px}
+.device-card-header .analog-preset-picker{flex:0 1 15em;min-width:5em;max-width:40%}
+.analog-preset-picker>button{width:100%;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.analog-preset-picker>button::after{content:"";display:inline-block;margin:0 0 2px 6px;border:3px solid transparent;border-bottom:0;border-top-color:currentColor}
+.analog-preset-dialog{box-sizing:border-box;width:min(350px,94vw);padding:8px;color:var(--text);background:var(--chrome);border:1px solid var(--line)}
+.analog-preset-dialog::backdrop{background:rgb(0 0 0 / 35%)}
+.analog-preset-dialog input{box-sizing:border-box;width:100%;margin-bottom:6px}
+.analog-preset-results{display:grid;gap:2px}
+.analog-preset-results button{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:25px;text-align:left}
+.analog-preset-results small{color:var(--muted);white-space:nowrap}
+.analog-preset-results [aria-pressed=true]{box-shadow:inset 3px 0 var(--amber)}
+.analog-preset-footer{display:flex;align-items:center;gap:6px;margin-top:6px}
+.analog-preset-footer output{font-variant-numeric:tabular-nums}
+.analog-preset-footer button:last-child{margin-left:auto}
+#device-detail .chain-device:has(.presentation-panel-fit){box-sizing:border-box;width:min(100%,860px);min-width:0;max-width:100%}
+.device-card-header:has(.analog-preset-picker) .chain-select{flex:0 1 auto}
+.device-card-header:has(.analog-preset-picker) .device-card-actions{margin-left:auto}
+
+#device-detail .chain-device:has(.drum-rack-panel){width:min(100%,480px);min-width:200px}
+#device-detail .device-controls:has(.drum-rack-panel){padding:3px;overflow:hidden}
+.drum-rack-panel{display:flex;flex-direction:column;gap:3px;width:100%;height:100%;min-height:0}
+.drum-rack-tools{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:10px}
+.drum-rack-details{margin-left:auto}
+.drum-rack-dialog{max-width:min(90vw,440px);color:var(--text);background:var(--chrome);border:1px solid var(--line)}
+.drum-rack-dialog li{margin:4px 0}
+.drum-rack-pads{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(4,minmax(0,1fr));gap:3px}
+.drum-rack-pads .drum-pad,.drum-rack-empty{min-height:0;text-align:left;min-width:0;overflow:hidden;background:var(--chrome);border:1px solid var(--line)}
+.drum-rack-pads .drum-pad{display:flex;align-items:center;gap:4px;touch-action:none}
+.drum-pad small{color:var(--amber);font-variant-numeric:tabular-nums}
+.drum-pad span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drum-rack-pads .drum-pad.sounding{background:var(--amber);color:#222}
+.drum-pad.sounding small{color:inherit}

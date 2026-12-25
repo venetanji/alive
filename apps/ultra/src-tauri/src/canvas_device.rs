@@ -16,6 +16,8 @@ pub(crate) struct HostManifest {
     pub output: ChannelBundle,
     pub parameters: Vec<HostParameter>,
     pub presentation: serde_json::Value,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub drum_rack: Option<crate::session::drum_rack::Rack>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +33,11 @@ impl HostNoteInput {
         match self {
             Self::PolyNote { node, .. } => Ok(*node),
             Self::NativeInstrument { .. } => Err("Native instrument note inputs are not admitted by the current Alive playback profile".into()),
+        }
+    }
+    pub fn node(&self) -> u32 {
+        match self {
+            Self::PolyNote { node, .. } | Self::NativeInstrument { node, .. } => *node,
         }
     }
 }
@@ -61,11 +68,14 @@ pub(crate) fn host_manifest(patch: &serde_json::Value, graph: &NativeGraph, sour
             base: [node.p0,node.p1,node.p2,node.p3,node.p4,node.p5][spec.slot as usize],
             integral: spec.integral, unit: binding.unit }
     }).collect();
-    let presentation=super::presentation::project(patch,&bindings)?;
-    Ok(HostManifest { version: device.version, id: device.id, name: device.name,
+    let presentation=super::presentation::project(patch,&bindings,device.midi.as_ref())?;
+    let drum_rack=patch.get("drumRack").map(|raw| serde_json::from_value(raw.clone())).transpose().map_err(|e|format!("Invalid Drum Rack: {e}"))?;
+    let manifest=HostManifest { version: device.version, id: device.id, name: device.name,
         kind: device.kind, note_input: device.midi,
         input: device.audio_input, output: device.audio_output,
-        parameters: bindings, presentation })
+        parameters: bindings, presentation, drum_rack };
+    if let Some(rack)=&manifest.drum_rack {rack.validate(graph,&manifest)?;}
+    Ok(manifest)
 }
 
 pub(super) struct Device {

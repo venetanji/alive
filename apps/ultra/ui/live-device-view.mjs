@@ -11,6 +11,7 @@ const colorTokens=new Map([['RetroDisplayBackground','--live-well'],['RetroDispl
 // These aliases are established by the retained/current resource XML comparison.
 const borderColors=new Map([['56','Black'],['63','RetroDisplayForegroundDisabled']]);
 const cornerColors=new Map([['1','UseBackground']]);
+const analogModuleNames=['Osc 1','Osc 2','Filter 1','Filter 2','Amp 1','Amp 2','LFO','Global'];
 const key=connection=>JSON.stringify([connection?.scope??[],connection?.expression??'']);
 const make=(doc,tag,cls,text)=>{const e=doc.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
 const visibilityReference=node=>{
@@ -35,7 +36,7 @@ function electricSchematicLayers(node){
   return [base,mask];
 }
 
-export function createLiveDeviceView(doc,{layout,gui=null,graphics=null,electricSchematicFamily='normal',isCurrent=()=>true,resolveBinding=()=>null,evaluateExpression=null,onError=()=>{}}={}){
+export function createLiveDeviceView(doc,{layout,gui=null,graphics=null,electricSchematicFamily='normal',isCurrent=()=>true,exposePages=false,resolveBinding=()=>null,evaluateExpression=null,onError=()=>{}}={}){
   let disposed=false,raster=null,tintContext=null;const cleanup=[],refreshers=[],drafts=[],cards=new Map(),fingers=[],selectors=[],schematics=[],artwork=[],unsupported=new Set(),borders=[],unsupportedProperties=[],centeredSchematicLayers=new WeakSet();let unresolved=0,controls=0;
   const textMeasure=doc.createElement('canvas').getContext('2d');if(textMeasure)textMeasure.font='11px "Liberation Sans"';
   const guard=fn=>(...args)=>{if(disposed)return false;try{const result=fn?.(...args);if(result?.then)result.catch(onError);return result;}catch(e){onError(e);return false;}};
@@ -199,12 +200,13 @@ export function createLiveDeviceView(doc,{layout,gui=null,graphics=null,electric
         const button=make(doc,'button','live-device-finger',title);button.type='button';
         button.setAttribute('aria-label',`Show ${title} details`);e.prepend(button);
         e.classList.add('live-device-module');
-        fingers.push({button,element:e,group:key(node.connection),index});
+        fingers.push({button,element:e,group:key(node.connection),index,title,node});
       }
     }
     if(continuous.has(type)||toggles.has(type)||menus.has(type)||combi||pickupRadio){
       controls++;e.classList.add('live-device-control');
       const binding=node.connection?resolveBinding(node.connection,node,{stateExpressions}):null;
+      if(binding?.displayValue)e.dataset.parameter=binding.bindingId;
       const verified=binding?.verified===true&&(!stateExpressions.length||binding.handlesExpressions===true);
       const read=()=>binding?.getState?.()??{enabled:verified,known:verified,value:binding?.value,initial:binding?.value};
       let state=read(),enabled=verified&&state.enabled;
@@ -213,9 +215,9 @@ export function createLiveDeviceView(doc,{layout,gui=null,graphics=null,electric
       const validOptions=Array.isArray(binding?.options)&&binding.options.length>0;
       const pickupOptions=pickupRadio&&validOptions&&binding.options.length===2&&binding.options.every((option,index)=>option?.label===['R','W'][index]&&Object.hasOwn(option,'value'));
       let control;
-      const change=guard(v=>enabled&&binding.onChange?.(v));
+      const change=guard(v=>enabled&&(!binding?.allowUnknown||v!=='')&&binding.onChange?.(v));
       if(type==='LoadableCombiSliderSmall'||combi){
-        control=createDial(doc,{label:title,min:validRange?binding.min:0,max:validRange?binding.max:1,value:state.known?state.value:0,step:validRange?binding.step??'any':'any',unit:binding?.unit??'',display:binding?.display,disabled:!enabled,onInput:guard(v=>enabled&&binding.onInput?.(v)),onChange:change,onCancel:guard(v=>binding.onCancel?.(v))});
+        control=createDial(doc,{label:title,min:validRange?binding.min:0,max:validRange?binding.max:1,value:state.known?state.value:0,step:validRange?binding.step??'any':'any',unit:binding?.unit??'',display:binding?.display,disabled:!enabled,drag:exposePages,onInput:guard(v=>enabled&&binding.onInput?.(v)),onChange:change,onCancel:guard(v=>binding.onCancel?.(v))});
         if(combi){
           e.classList.add('live-device-combi');e.style.setProperty('--live-device-dial-width',potiSize.x+'px');e.style.setProperty('--live-device-dial-height',potiSize.y+'px');
           width=Math.max(width,potiSize.x);height=Math.max(height,11+potiSize.y+10);
@@ -227,7 +229,7 @@ export function createLiveDeviceView(doc,{layout,gui=null,graphics=null,electric
         e.classList.add('live-device-pickup-type');e.style.setProperty('--live-device-radio-width',buttonSize.x+'px');e.style.setProperty('--live-device-radio-height',buttonSize.y+'px');
         width=Math.max(width,buttonSize.x);height=Math.max(height,buttonSize.y*2+2);
         if(!pickupOptions)unsupportedProperties.push({resource:node.resource,id:node.id,scope:[...node.scope],property:'Radio.Options',reason:'R/W labels and order are observed; model values and selection are unqualified.'});
-      }else if(numeric){control=createNumber(doc,{label:title,min:validRange?binding.min:undefined,max:validRange?binding.max:undefined,value:state.known?state.value:0,step:binding?.step??'any',display:binding?.display,disabled:!enabled,onChange:change});}
+      }else if(numeric){control=createNumber(doc,{label:title,min:validRange?binding.min:undefined,max:validRange?binding.max:undefined,value:state.known?state.value:0,step:binding?.step??'any',display:binding?.display,disabled:!enabled,drag:exposePages,onInput:guard(v=>enabled&&binding.onInput?.(v)),onChange:change,onCancel:guard(v=>binding.onCancel?.(v))});}
       else if(type==='RadioButtonControlModulated'&&node.text('FalseText')&&node.text('TrueText')){control=createRadioGroup(doc,{label:title,options:[{value:0,label:node.text('FalseText')},{value:1,label:node.text('TrueText')}],value:Number(!!state.value),disabled:!enabled,onChange:change});}
       else if(type==='RadioButtonControlModulated'&&node.connection?.expression.endsWith('LFOSyncToggle')){
         control=createRadioGroup(doc,{label:title,options:[{value:0,label:'Hz'},{value:1,label:'Tempo sync'}],value:Number(!!state.value),vertical:true,disabled:!enabled,onChange:change});
@@ -239,7 +241,12 @@ export function createLiveDeviceView(doc,{layout,gui=null,graphics=null,electric
         control=createToggle(doc,{label:checkbox?'':node.text('TrueText')||title,checked:state.known?!!state.value:false,disabled:!enabled,onChange:change});
         if(checkbox){control.element.setAttribute('aria-label',title);control.element.classList.add('live-device-checkbox');}
       }
-      else control=createMenu(doc,{label:title,options:validOptions?binding.options:['--'],value:state.known?state.value:'--',disabled:!enabled,onChange:change});
+      else control=createMenu(doc,{label:title,options:validOptions?(binding.allowUnknown?[{value:'',label:binding.unknownLabel,disabled:true},...binding.options]:binding.options):['--'],value:state.known?state.value:binding?.allowUnknown?'':'--',disabled:!enabled,onChange:change});
+      if(binding?.displayValue){
+        const name=binding.accessibleName??title;
+        (control.input??control.element).setAttribute('aria-label',name);
+        control.number?.setAttribute('aria-label',`${name} value`);
+      }
       if(!verified)unresolved++;
       const refresh=()=>{
         state=read();enabled=verified&&state.enabled;
@@ -252,11 +259,14 @@ export function createLiveDeviceView(doc,{layout,gui=null,graphics=null,electric
         if(binding?.contextualHelp===true){
           e.removeAttribute('title');
           control.element.setAttribute('data-help-live','');
-          const help=state.known?`${title}: ${binding.display.format(state.value)}.`:`${title}: state unavailable.`;
+          const label=binding.accessibleName??title;
+          const help=state.known?`${label}: ${binding.display.format(state.value)}.${binding.hint?` ${binding.hint}.`:''}`:`${label}: state unavailable.`;
           if(control.element.getAttribute('data-help')!==help)control.element.setAttribute('data-help',help);
         }else e.title=!verified?`${title}: mapping or conversion is unresolved.`:!state.known?`${title}: start audio to connect.`:binding?.display?.format?`${title}: ${binding.display.format(state.value)}`:binding?.unit?title:`${title}: native parameter scale ${binding.min} to ${binding.max}.`;
+        if(binding?.displayValue&&state.unavailableReason)e.title=state.unavailableReason;
         if(state.known){control.update(state.value);control.setDefaultValue?.(state.initial);}
         else{
+          if(menus.has(type)&&binding?.allowUnknown)control.update('');
           if(control.number&&!control.hasDraft?.())control.number.value='';
           else if(numeric&&!control.hasDraft?.()){control.input.value='';control.input.placeholder='--';}
           if(control.input?.type==='range')control.input.setAttribute('aria-valuetext','Unresolved model binding');
@@ -347,29 +357,43 @@ export function createLiveDeviceView(doc,{layout,gui=null,graphics=null,electric
     if(width)e.style.width=width+'px';if(height)e.style.height=height+'px';
     if(value(node,'IsVisible')==='false')e.hidden=true;
     const visibility=ownExpressions.filter(expression=>expression.name==='ShowWhen');
-    if(evaluateExpression&&visibility.length)refreshers.push(()=>{e.hidden=e.dataset.cardSelected==='false'||!visibility.every(expression=>!!evaluateExpression(expression,{connection:node.connection}));});
+    if(evaluateExpression&&visibility.length)refreshers.push(()=>{e.hidden=e.dataset.cardSelected==='false'||!visibility.every(expression=>{
+      const answer=evaluateExpression(expression,{connection:node.connection});
+      return answer===undefined&&exposePages?value(node,'IsVisible')!=='false':!!answer;
+    });});
     return{element:e,width,height,node,fitWidth:fitWidth?function(available){fitWidth(available);width=available;this.width=available;e.style.width=available+'px';}:null};
   }
   function selectPage(group,index){
     for(const target of cards.get(group)??[])if(index>=0&&index<target.count)target.select(index);
-    for(const finger of fingers)if(finger.group===group){finger.button.setAttribute('aria-pressed',String(finger.index===index));finger.element.classList.toggle('is-selected',finger.index===index);}
+    for(const finger of fingers)if(finger.group===group){finger.button.setAttribute('aria-pressed',String(finger.index===index));finger.pageButton?.setAttribute('aria-pressed',String(finger.index===index));finger.element.classList.toggle('is-selected',finger.index===index);}
     for(const selector of selectors)if(selector.group===group)selector.control.update(index);
     for(const schematic of schematics)if(schematic.group===group)schematic.select(index);
   }
   const result=render(layout.root),element=make(doc,'div','live-device-view');element.append(result.element);
+  const pageNavigation=exposePages?make(doc,'div','alive-analog-modules'):null;
+  if(pageNavigation)pageNavigation.setAttribute('aria-label','Analog module pages');
   for(const finger of fingers){
     const targets=cards.get(finger.group)??[];
     const select=()=>selectPage(finger.group,finger.index);
     finger.button.disabled=!targets.length;finger.button.setAttribute('aria-pressed',String(targets.some(t=>t.initial===finger.index)));
     finger.element.classList.toggle('is-selected',targets.some(t=>t.initial===finger.index));
+    if(pageNavigation&&targets.length){
+      const text=finger.node.resource==='Devices/UltraAnalog/Contents.xml'?analogModuleNames[finger.index]??finger.title:finger.title;
+      const button=make(doc,'button','alive-analog-tab',text);button.type='button';
+      button.setAttribute('aria-label',`Show ${text} details`);
+      button.setAttribute('aria-pressed',String(targets.some(target=>target.initial===finger.index)));
+      button.addEventListener('click',select);cleanup.push(()=>button.removeEventListener('click',select));
+      finger.pageButton=button;
+    }
     finger.button.addEventListener('click',select);cleanup.push(()=>finger.button.removeEventListener('click',select));
     if(targets.length){
       finger.element.addEventListener('pointerdown',select,true);finger.element.addEventListener('focusin',select);
       cleanup.push(()=>{finger.element.removeEventListener('pointerdown',select,true);finger.element.removeEventListener('focusin',select);});
     }
   }
+  if(pageNavigation)pageNavigation.append(...fingers.filter(finger=>finger.pageButton).sort((a,b)=>a.index-b.index).map(finger=>finger.pageButton));
   for(const selector of selectors){const targets=cards.get(selector.group)??[];selector.control.setDisabled(!targets.length);selector.control.update(targets[0]?.initial??0);}
   for(const schematic of schematics)schematic.select(cards.get(schematic.group)?.[0]?.initial??0);
   const refresh=()=>{if(!disposed)for(const update of refreshers)update();};refresh();
-  return{element,refresh,hasDraft:()=>drafts.some(read=>read()),report:{controls,unresolved,unsupportedClasses:[...unsupported].sort(),borders,unsupportedProperties,artwork,warnings:layout.warnings},dispose(){if(disposed)return;disposed=true;for(const release of cleanup)release();}};
+  return{element,pageNavigation,width:result.width,height:result.height,refresh,hasDraft:()=>drafts.some(read=>read()),report:{controls,unresolved,unsupportedClasses:[...unsupported].sort(),borders,unsupportedProperties,artwork,warnings:layout.warnings},dispose(){if(disposed)return;disposed=true;for(const release of cleanup)release();}};
 }

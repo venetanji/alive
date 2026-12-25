@@ -219,12 +219,17 @@ impl Control {
     }
 
 
-    fn version(&mut self,generation:u64,revision:u64)->Result<(),String> {
+    fn check_version(&mut self,generation:u64,revision:u64)->Result<(),String> {
         self.reconcile_publication();
         if self.publication_pending.is_some(){return Err("A musical edit is awaiting playback. Refresh before another musical edit.".into());}
         ensure_counter(self.generation)?;ensure_counter(self.edit_revision)?;
         check_generation(self.generation,generation)?;
         if self.edit_revision!=revision {return Err("Music changed. Refresh the session and try again.".into());} Ok(())
+    }
+    fn version(&mut self,generation:u64,revision:u64)->Result<(),String> {
+        self.check_version(generation,revision)?;
+        self.host.cancel_native_panel_preview(None)?;
+        Ok(())
     }
     fn clear_scope(&mut self)->Result<(),String>{ensure_counter(self.edit_revision)?;self.history.clear();self.edit_revision+=1;Ok(())}
 
@@ -237,7 +242,7 @@ impl Control {
         merge_live(&mut document,&prepared.saved.score);
         let launch=self.history.target_launch(direction)?;launch.validate(&document)?;
         let before=&prepared.saved.score.clone();let mut history=self.history.clone();history.advance(direction);
-        let roots=|score:&Session|score.tracks.iter().flat_map(|t|t.devices().map(|d|d.instance_id.clone())).collect::<Vec<_>>();
+        let roots=|score:&Session|score.tracks.iter().flat_map(|t|t.devices().map(|d|(d.instance_id.clone(),d.native_sources.clone()))).collect::<Vec<_>>();
         if roots(before)!=roots(&document) {
             self.stopped()?;
             prepare::check_sources(&document,&prepared.origin,Some(before))?;
@@ -316,6 +321,76 @@ impl Control {
 #[tauri::command]
 pub fn alive_current(window: WebviewWindow, state: tauri::State<Desktop>) -> Result<Snapshot, String> {
     ui_lock(&state.0)?.snapshot(window.label())
+}
+
+#[tauri::command]
+fn alive_native_panel(
+    window: WebviewWindow,
+    state: tauri::State<Desktop>,
+    generation: u64,
+    instance_id: String,
+    node: u32,
+) -> Result<serde_json::Value, String> {
+    let control = ui_lock(&state.0)?;
+    check_generation(control.generation, generation)?;
+    control.authorize_instance(window.label(), &instance_id)?;
+    let (source, catalog) = control.host.native_panel_source(&instance_id, node)?;
+    Ok(serde_json::json!({"state": source, "catalog": catalog}))
+}
+
+#[tauri::command]
+async fn alive_native_panel_preview(
+    window: WebviewWindow,
+    state: tauri::State<'_, Desktop>,
+    generation: u64,
+    edit_revision: u64,
+    instance_id: String,
+    node: u32,
+    gesture_token: Option<String>,
+    next_state: serde_json::Value,
+) -> Result<String, String> {
+    main_only(window.label())?;
+    let mut control = ui_lock(&state.0)?;
+    control.check_version(generation, edit_revision)?;
+    if control.closing { return Err("Finish the current session dialog first.".into()); }
+    control.host.expire_native_panel_preview(std::time::Instant::now())?;
+    let token = gesture_token.as_deref().map(runtime::decimal).transpose()?;
+    control.host.preview_native_panel(&instance_id, node, token, next_state).map(|token| token.to_string())
+}
+
+#[tauri::command]
+async fn alive_native_panel_cancel(
+    window: WebviewWindow,
+    state: tauri::State<'_, Desktop>,
+    gesture_token: String,
+) -> Result<bool, String> {
+    main_only(window.label())?;
+    ui_lock(&state.0)?.host.cancel_native_panel_preview(Some(runtime::decimal(&gesture_token)?))
+}
+
+#[tauri::command]
+async fn alive_native_panel_commit(
+    window: WebviewWindow,
+    state: tauri::State<'_, Desktop>,
+    generation: u64,
+    edit_revision: u64,
+    instance_id: String,
+    node: u32,
+    gesture_token: Option<String>,
+    next_state: serde_json::Value,
+) -> Result<bool, String> {
+    main_only(window.label())?;
+    let mut control = ui_lock(&state.0)?;
+    control.check_version(generation, edit_revision)?;
+    if control.closing { return Err("Finish the current session dialog first.".into()); }
+    let token = gesture_token.as_deref().map(runtime::decimal).transpose()?;
+    let Control { host, history, edit_revision, dirty, .. } = &mut *control;
+    let changed = host.finish_native_panel(&instance_id, node, token, next_state, history)?;
+    if changed {
+        *edit_revision += 1;
+        *dirty = true;
+    }
+    Ok(changed)
 }
 #[tauri::command]
 pub fn alive_launch_settings(window:WebviewWindow,state:tauri::State<Desktop>,generation:u64,preparation_revision:String,edit_revision:u64,edit:launch::Edit)->Result<Snapshot,String>{
@@ -474,6 +549,7 @@ fn chosen(result: MessageDialogResult, name: &str, yes: bool) -> bool {
 }
 
 fn save_current(window: &WebviewWindow, control: &mut Control, save_as: bool, path: Option<PathBuf>) -> Result<bool, String> {
+    control.host.cancel_native_panel_preview(None)?;
     let prepared = control.host.prepared.as_ref().ok_or("No session")?;
     let path = path.or_else(|| if save_as { None } else { control.saved_path.clone() });
     let path = match path {
@@ -489,6 +565,7 @@ fn save_current(window: &WebviewWindow, control: &mut Control, save_as: bool, pa
 }
 fn save_to_path(control: &mut Control, path: &Path) -> Result<(), String> {
     control.reconcile_publication();if control.publication_pending.is_some(){return Err("Wait for playback to apply the musical edit before saving".into())}
+    control.host.cancel_native_panel_preview(None)?;
     let prepared = control.host.prepared.as_ref().ok_or("No session")?;
     ensure_counter(control.edit_revision)?;
     control.host.validate(&prepare(&prepared.saved,&prepared.origin)?)?;
@@ -514,6 +591,12 @@ fn example_path(resources: &Path, source: &Path) -> PathBuf {
     let bundled = resources.join(relative);
     if bundled.is_file() { return bundled; }
     source.join("../../alive/examples/empty-workspaces.alive")
+}
+#[tauri::command]
+async fn alive_analog_presets(window: WebviewWindow, profile: Option<String>) -> Result<Vec<analog_presets::Preset>, String> {
+    main_only(window.label())?;
+    let profile = crate::canvas::live_device::profile(profile.as_deref().unwrap_or(crate::canvas::live_device::PROFILE))?;
+    tauri::async_runtime::spawn_blocking(move || analog_presets::installed(profile)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn alive_browser_catalog(window: WebviewWindow, request: browser::Request) -> Result<browser::Page, String> {
@@ -580,7 +663,7 @@ pub async fn alive_file(window: WebviewWindow, action: String, path: Option<Path
         control.snapshot(window.label()).map(Some)
     }).await.map_err(|e| e.to_string())?
 }
-fn capture_device(path: &Path, document: &Session) -> Result<DeviceInstance, String> {
+fn capture_device(path: &Path, document: &Session, preset: Option<&[String; 2]>) -> Result<DeviceInstance, String> {
     use sha2::{Digest, Sha256};
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -594,9 +677,25 @@ fn capture_device(path: &Path, document: &Session) -> Result<DeviceInstance, Str
         let id = format!("{}-{}-4{}-a{}-{}", &hex[..8], &hex[8..12], &hex[13..16], &hex[17..20], &hex[20..32]);
         if !document.tracks().into_iter().flat_map(|t|t.devices()).any(|d| d.instance_id == id) { break id; }
     };
+    let mut native_sources = super::native_sources::capture(&compiled.live_devices)?;
+    if let Some((node, profile)) = analog_presets::factory_node(&loaded.path, &manifest) {
+        let presets = analog_presets::installed(profile)?;
+        let selected = match preset {
+            Some([category, name]) => Some(presets.iter().find(|p| &p.category == category && &p.name == name)
+                .ok_or("This instrument preset is no longer installed. Refresh the library.")?),
+            None => presets.first(),
+        };
+        if let Some(selected) = selected {
+            let source = native_sources.iter_mut().find(|s| s.node == node).ok_or("Missing instrument source")?;
+            source.state["values"] = serde_json::json!(selected.values);
+            super::native_sources::validate(&native_sources)?;
+        }
+    } else if preset.is_some() {
+        return Err("Select the corresponding instrument for this preset".into());
+    }
     Ok(DeviceInstance { instance_id, source_sha256: prepare::fingerprint(&patch)?, bypassed: false,
         path: loaded.path.to_str().ok_or("Device path must be UTF-8")?.into(), id: manifest.id, version: manifest.version, parameters: Default::default(),
-        native_sources: super::native_sources::capture(&compiled.live_devices)? })
+        native_sources })
 }
 fn document_capacity(_document:&Session)->Result<(usize,usize,usize),String>{
     let limits=host::workspace_limits()?;Ok((limits.max_tracks as usize,limits.max_devices as usize,limits.max_slots as usize))
@@ -715,7 +814,7 @@ pub async fn alive_audio_import(window:WebviewWindow,track_id:String,slot:u32,pa
     }).await.map_err(|e|e.to_string())?
 }
 impl Control {
-    fn device_edit(&mut self, track_id:&str, action:&str, instance_id:Option<&str>, before_instance_id:Option<&str>, generation:u64, revision:u64, choose:impl FnOnce()->Result<Option<PathBuf>,String>)->Result<(),String> {
+    fn device_edit(&mut self, track_id:&str, action:&str, instance_id:Option<&str>, before_instance_id:Option<&str>, generation:u64, revision:u64, preset:Option<&[String;2]>, choose:impl FnOnce()->Result<Option<PathBuf>,String>)->Result<(),String> {
         self.version(generation,revision)?;self.stopped()?;
         let current = self.host.prepared.as_ref().ok_or("No session")?;
         let mut document = current.saved.score.clone();
@@ -738,7 +837,7 @@ impl Control {
         }
         let reference = if matches!(action, "load" | "replace" | "add") {
             let Some(path) = choose()? else { return Ok(()); };
-            Some({let mut reference=capture_device(&path,&document)?;let mut ids=self.history.identities();ids.extend(document.identities());reference.instance_id=workspaces::fresh("instance",&mut ids);reference})
+            Some({let mut reference=capture_device(&path,&document,preset)?;let mut ids=self.history.identities();ids.extend(document.identities());reference.instance_id=workspaces::fresh("instance",&mut ids);reference})
         } else { None };
         change_device(&mut document, track_id, action, instance_id, before_instance_id, reference)?;
         prepare::check_sources(&document,&current.origin,Some(&current.saved.score))?;
@@ -753,16 +852,27 @@ impl Control {
     }
 }
 #[tauri::command]
-pub async fn alive_device(window: WebviewWindow, track_id: String, action: String, generation: u64, edit_revision:u64, instance_id: Option<String>, before_instance_id: Option<String>, path: Option<PathBuf>) -> Result<Snapshot, String> {
+pub async fn alive_device(window: WebviewWindow, track_id: String, action: String, generation: u64, edit_revision:u64, instance_id: Option<String>, before_instance_id: Option<String>, path: Option<PathBuf>, preset: Option<[String;2]>) -> Result<Snapshot, String> {
     main_only(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = window.state::<Desktop>();
         let mut control = ui_lock(&state.0)?;
-        control.device_edit(&track_id,&action,instance_id.as_deref(),before_instance_id.as_deref(),generation,edit_revision,|| {
-            match path {Some(path)=>Ok(Some(path)),None=>{
-                let Some(path) = window.dialog().file().set_parent(&window).set_title("Load Ultra Device").add_filter("Ultra device", &["ultra"]).blocking_pick_file() else {return Ok(None)};
-                Ok(Some(path.into_path().map_err(|e|e.to_string())?))
-            }}
+        let instrument = matches!(action.as_str(), "load" | "loadNewTrack") || (action == "replace" &&
+            control.host.prepared.as_ref().and_then(|p| p.saved.score.tracks.iter().find(|t| t.id == track_id))
+                .and_then(|t| t.instrument()).is_some_and(|d| Some(&d.instance_id) == instance_id.as_ref()));
+        control.device_edit(&track_id,&action,instance_id.as_deref(),before_instance_id.as_deref(),generation,edit_revision,preset.as_ref(),|| {
+            let path = match path { Some(path) => path, None => {
+                let dialog = window.dialog().file().set_parent(&window).set_title("Load Ultra Device");
+                let dialog = if instrument { dialog.add_filter("Instruments and Live Drum Racks", &["ultra", "adg"]) }
+                             else { dialog.add_filter("Ultra device", &["ultra"]) };
+                let Some(path) = dialog.blocking_pick_file() else {return Ok(None)};
+                path.into_path().map_err(|e|e.to_string())?
+            }};
+            if instrument && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("adg")) {
+                let resources = window.app_handle().path().resource_dir().map_err(|e| e.to_string())?;
+                return drum_rack::import(&resources, &path).map(Some);
+            }
+            Ok(Some(path))
         })?;
         close_stale_editors(window.app_handle(), control.generation);
         control.snapshot(window.label())
@@ -775,6 +885,23 @@ fn request_close(app: &tauri::AppHandle) {
     if control.closing || control.allow_exit { return; }
     control.closing = true;
     let _ = app.emit_to("main", "alive-close-requested", ());
+}
+fn monitor_native_panel(app: tauri::AppHandle) -> std::io::Result<()> {
+    std::thread::Builder::new().name("alive-panel-restore".into()).spawn(move || {
+        let mut last_error = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let state = app.state::<Desktop>();
+            let Ok(mut control) = state.0.try_lock() else { continue; };
+            if control.allow_exit { break; }
+            let error = control.host.expire_native_panel_preview(std::time::Instant::now()).err();
+            if error.is_some() && error != last_error {
+                eprintln!("Alive native panel restore: {}", error.as_deref().unwrap());
+            }
+            last_error = error;
+        }
+    })?;
+    Ok(())
 }
 pub fn run(mut context: tauri::Context<tauri::Wry>, path: Option<PathBuf>) {
     context.config_mut().identifier = "org.alive.session".into();
@@ -790,11 +917,12 @@ pub fn run(mut context: tauri::Context<tauri::Wry>, path: Option<PathBuf>) {
             app.manage(Desktop(Mutex::new(Control { host, runtime:runtime::Runtime::default(),snapshot_sequence:0, accepted_serial, driver: crate::audio::Driver::load(app.path().app_data_dir()?.join("audio-settings.json")), generation: 1,
                 dirty:false,saved_path,save_feedback:None, edit_revision:0,history:History::default(),publication_pending:None, closing: false, allow_exit: false, editors: BTreeMap::new() })));
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("alive.html".into()))
-                .title("Alive").inner_size(1200., 800.).min_inner_size(800., 600.)
+                .title("Alive").decorations(false).inner_size(1200., 800.).min_inner_size(800., 600.)
                 .disable_drag_drop_handler().build()?;
+            monitor_native_panel(app.handle().clone())?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![publication::alive_midi_preview, alive_audio_import, alive_current, alive_launch_settings, alive_browser_catalog, alive_master, alive_master_reset_clip, alive_workspace_action, alive_workspace_edit, alive_workspace_track, alive_history, alive_base, alive_bypass, alive_mixer, alive_transport, alive_audio_devices, alive_audio_configure, alive_audio_diagnostics, alive_audio, alive_editor, alive_file, alive_device])
+        .invoke_handler(tauri::generate_handler![publication::alive_midi_preview, alive_audio_import, alive_current, alive_native_panel, alive_native_panel_preview, alive_native_panel_cancel, alive_native_panel_commit, crate::live_device::live_device_resource_pack, alive_launch_settings, alive_analog_presets, alive_browser_catalog, alive_master, alive_master_reset_clip, alive_workspace_action, alive_workspace_edit, alive_workspace_track, alive_history, alive_base, alive_bypass, alive_mixer, alive_transport, alive_audio_devices, alive_audio_configure, alive_audio_diagnostics, alive_audio, alive_editor, alive_file, alive_device])
         .on_window_event(|window,event| { if window.label() == "main" { if let tauri::WindowEvent::CloseRequested { api, .. } = event { api.prevent_close(); request_close(window.app_handle()); } } })
         .build(context).expect("Unable to start Alive")
         .run(|app,event| match event {
@@ -829,6 +957,30 @@ pub(super) fn musical_control()->Control {
  Control{host,runtime:Default::default(),snapshot_sequence:0,accepted_serial:0,driver:crate::audio::Driver::load(PathBuf::from("/nonexistent/alive-test.json")),generation:7,dirty:false,saved_path:None,save_feedback:None,edit_revision:0,history:Default::default(),publication_pending:None,closing:false,allow_exit:false,editors:Default::default()}
 }
 fn workspace_control()->Control{musical_control()}
+
+#[test]
+#[ignore = "requires a local imported Drum Rack inventory and matching native playback library"]
+fn installed_drum_racks_load_through_session_host() {
+    let inventory = std::env::var_os("ALIVE_DRUM_RACK_INVENTORY").expect("set ALIVE_DRUM_RACK_INVENTORY");
+    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(inventory).unwrap()).unwrap();
+    let _guard = crate::tests::NATIVE_FFI_TEST_LOCK.lock().unwrap();
+    let template = read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../alive/examples/empty-workspaces.alive")).unwrap();
+    let mut host = Host::default();
+    let mut count = 0;
+    for kit in report["kits"].as_array().unwrap() {
+        let Some(path) = kit["device"].as_str() else { continue };
+        let mut saved = template.saved.clone();
+        let reference = capture_device(Path::new(path), &saved.score, None).unwrap();
+        saved.score.tracks[0].chain = workspaces::ChainV4::Midi { instrument: Some(reference) };
+        let prepared = prepare(&saved, &template.origin).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert_eq!(prepared.devices[0].drum_samples.len() as u64, kit["importedPads"].as_u64().unwrap());
+        host.install(prepared).unwrap_or_else(|e| panic!("{path}: {e}"));
+        count += 1;
+    }
+    assert!(count > 0);
+    eprintln!("Loaded {count} installed Drum Racks");
+    unsafe { native::alive_session_reset(); for slot in 0..16 { crate::ultra_canvas_close_document(slot); } }
+}
 
 #[test]
 fn fresh_session_has_both_workspaces_without_converting_a_demo() {
@@ -1032,11 +1184,11 @@ fn shared_changed_source_blocks_either_selected_replace_until_original_is_restor
         c.host.prepared=Some(prepare(&current.saved.with_score(document),&current.origin).unwrap());
         let mut patch:serde_json::Value=serde_json::from_slice(&original).unwrap();patch["nodes"][0]["x"]=serde_json::json!(987);std::fs::write(&path,serde_json::to_vec(&patch).unwrap()).unwrap();
         let before=c.host.prepared.as_ref().unwrap().saved.score.clone();
-        for i in 0..2 {let mut candidate=before.clone();let id=candidate.tracks[i].id.clone();let replacement=capture_device(&path,&candidate).unwrap();change_device(&mut candidate,&id,"replace",before.tracks[i].instrument().map(|d|d.instance_id.as_str()),None,Some(replacement)).unwrap();
+        for i in 0..2 {let mut candidate=before.clone();let id=candidate.tracks[i].id.clone();let replacement=capture_device(&path,&candidate,None).unwrap();change_device(&mut candidate,&id,"replace",before.tracks[i].instrument().map(|d|d.instance_id.as_str()),None,Some(replacement)).unwrap();
             let error=prepare::check_sources(&candidate,&root.join("session.alive"),Some(&before)).unwrap_err();assert!(error.contains(&before.tracks[1-i].instrument().unwrap().instance_id),"{error}");assert!(error.contains("matching original backup"),"{error}");assert!(error.contains("preserve the changed"),"{error}");}
         assert_eq!(c.host.prepared.as_ref().unwrap().saved.score,before);assert!(!c.history.view().can_undo);
         let changed=root.join("changed.ultra");std::fs::copy(&path,&changed).unwrap();std::fs::write(&path,original).unwrap();
-        let mut recovered=before.clone();for i in 0..2{let id=recovered.tracks[i].id.clone();let reference=capture_device(&changed,&recovered).unwrap();change_device(&mut recovered,&id,"replace",before.tracks[i].instrument().map(|d|d.instance_id.as_str()),None,Some(reference)).unwrap();prepare(&current.saved.with_score(recovered.clone()),&root.join("session.alive")).unwrap();}
+        let mut recovered=before.clone();for i in 0..2{let id=recovered.tracks[i].id.clone();let reference=capture_device(&changed,&recovered,None).unwrap();change_device(&mut recovered,&id,"replace",before.tracks[i].instrument().map(|d|d.instance_id.as_str()),None,Some(reference)).unwrap();prepare(&current.saved.with_score(recovered.clone()),&root.join("session.alive")).unwrap();}
         std::fs::remove_dir_all(root).unwrap();
     }
 

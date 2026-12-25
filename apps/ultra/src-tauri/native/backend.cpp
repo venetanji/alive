@@ -505,21 +505,31 @@ int note_preflight(const AliveSessionConfigV4* config,const AliveSessionNoteInpu
  return validator.validate_v4(*config)?ALIVE_SESSION_V4_OK:note_validation_status(validator);
 }
 int note_validate_graphs(ultra::AliveSession& validator,const AliveSessionConfigV4& config,
- const AliveSessionNoteInputsV1& notes,const UltraCanvasGraph* graphs,
+ unsigned native_devices,const UltraCanvasGraph* graphs,
  const AliveSessionAudioBufferV4* audio,unsigned audio_count){
- if(!ultra::note_inputs::has_native(notes))
-  return validator.validate_prepared_v4(config,graphs,config.device_count,audio,audio_count)?ALIVE_SESSION_V4_OK:note_validation_status(validator);
+#ifdef ULTRA_ALIVE_NATIVE_TEST
+ if(native_devices&&(config.profile!=ALIVE_SESSION_V4_PROFILE_2X4||ultra::session_bits::count(native_devices)>2))
+  return ALIVE_SESSION_V4_WORK_LIMIT;
+#else
+ if(native_devices){
  if(!validator.audio_bounds_v4(config,audio,audio_count))return note_validation_status(validator);
  for(unsigned d=0;d<config.device_count;++d)
-  if(ultra::note_inputs::row(notes,d).kind!=ALIVE_NOTE_NATIVE&&!validator.validate_device_v2(config.devices[d],graphs[d]))return ALIVE_SESSION_V4_GRAPH_REJECTED;
+  if(!(native_devices&(1u<<d))&&!validator.validate_device_v2(config.devices[d],graphs[d]))return ALIVE_SESSION_V4_GRAPH_REJECTED;
  return ALIVE_SESSION_V4_FEATURE_DISABLED;
+ }
+#endif
+ return validator.validate_prepared_v4(config,graphs,config.device_count,audio,audio_count,native_devices)?ALIVE_SESSION_V4_OK:note_validation_status(validator);
 }
 }
 extern "C" {
 int alive_session_note_limits_v1(uint32_t profile,AliveSessionNoteLimitsV1* out){
  if(!out||out->version!=1||out->struct_bytes!=sizeof(*out))return ALIVE_SESSION_V4_BAD_HEADER;
  if(profile!=1&&profile!=2)return ALIVE_SESSION_V4_BAD_PROFILE;
- *out={1,sizeof(*out),profile,0,ALIVE_NOTE_POLICY_NATIVE,0,4,16,4,0,0,0};return ALIVE_SESSION_V4_OK;
+ *out={1,sizeof(*out),profile,0,ALIVE_NOTE_POLICY_NATIVE,0,4,16,4,0,0,0};
+#ifdef ULTRA_ALIVE_NATIVE_TEST
+ if(profile==ALIVE_SESSION_V4_PROFILE_2X4){out->features=ALIVE_NOTE_FEATURE_NATIVE_ADMITTED;out->max_native_roots=2;}
+#endif
+ return ALIVE_SESSION_V4_OK;
 }
 int alive_session_validate_prepared_notes_v1(const AliveSessionConfigV4* config,
  const UltraPreparedDocumentV1* documents,uint32_t count,const AliveSessionAudioBufferV4* audio,
@@ -528,15 +538,16 @@ int alive_session_validate_prepared_notes_v1(const AliveSessionConfigV4* config,
  int status=note_preflight(config,notes,*validator);if(status)return status;
  auto graphs=std::make_unique<std::array<UltraCanvasGraph,16>>();
  status=ultra::note_inputs::prepared(*config,*notes,documents,count,graphs->data());if(status)return status;
- return note_validate_graphs(*validator,*config,*notes,graphs->data(),audio,audio_count);
+ return note_validate_graphs(*validator,*config,ultra::note_inputs::native_devices(*notes),graphs->data(),audio,audio_count);
 }catch(...){return ALIVE_SESSION_V4_WORK_LIMIT;}
 int alive_session_configure_notes_v1(const AliveSessionConfigV4* config,
  const AliveSessionAudioBufferV4* audio,uint32_t audio_count,const AliveSessionNoteInputsV1* notes)try{
  if(running.load()||engine.status().ready)return ALIVE_SESSION_V4_BAD_FIELD;
  auto validator=std::make_unique<ultra::AliveSession>();
  int status=note_preflight(config,notes,*validator);if(status)return status;
+ const unsigned native_devices=ultra::note_inputs::native_devices(*notes);
 #ifndef ULTRA_EXTERNAL_DEVICE_EXPERIMENTAL
- if(ultra::note_inputs::has_native(*notes))return ALIVE_SESSION_V4_FEATURE_DISABLED;
+ if(native_devices)return ALIVE_SESSION_V4_FEATURE_DISABLED;
 #endif
  auto graphs=std::make_unique<std::array<UltraCanvasGraph,16>>();
  unsigned owned=0;
@@ -557,8 +568,8 @@ int alive_session_configure_notes_v1(const AliveSessionConfigV4* config,
 #endif
  }
  for(unsigned d=0;d<MaxDocuments;++d)if(canvas.live(d)&&!(owned&(1u<<d)))return ALIVE_SESSION_V4_GRAPH_REJECTED;
- status=note_validate_graphs(*validator,*config,*notes,graphs->data(),audio,audio_count);if(status)return status;
- if(!session.configure_v4(*config,audio,audio_count,canvas))return note_validation_status(session);
+ status=note_validate_graphs(*validator,*config,native_devices,graphs->data(),audio,audio_count);if(status)return status;
+ if(!session.configure_v4(*config,audio,audio_count,canvas,native_devices))return note_validation_status(session);
  publish_canvas();return ALIVE_SESSION_V4_OK;
 }catch(...){return ALIVE_SESSION_V4_WORK_LIMIT;}
 int alive_session_master_limits(AliveMasterLimitsV1* out){
@@ -616,6 +627,10 @@ int alive_session_configure_v4(const AliveSessionConfigV4* config,const AliveSes
  if(!config||running.load()||engine.status().ready)return 0;
  const int result=session.configure_v4(*config,audio,count,canvas);publish_canvas();return result;
 }
+int alive_session_set_drum_rack_v1(uint32_t device,uint64_t revision,const AliveDrumPadV1* pads,uint32_t count)try{
+ if(running.load()||engine.status().ready)return 0;
+ return session.set_drum_rack(device,revision,pads,count,canvas);
+}catch(...){return 0;}
 int alive_session_publish_v4(const AliveSessionConfigV4* config,const AliveSessionAudioBufferV4* audio,uint32_t count,const AliveSessionPublicationV4* request){
  const int result=config&&request&&session.publication(*config,audio,count,*request,canvas);
  if(result&&!running.load()&&!engine.status().ready){session.publication_pump(canvas);publish_canvas();}
@@ -841,6 +856,40 @@ int ultra_canvas_live_devices_set_states_document(uint32_t document,uint64_t rev
  (void)document;(void)revision;(void)updates;(void)count;
  return live_device_failure(output,capacity,"This Ultra build does not include the native Live device adapter.");
 #endif
+}
+static int stage_alive_native_state(uint64_t preparation,uint32_t document,uint64_t revision,
+ const UltraLiveDeviceStateUpdate* update,bool transient,char* output,size_t capacity){
+#if defined(ULTRA_EXTERNAL_DEVICE_EXPERIMENTAL) && defined(ULTRA_ALIVE_NATIVE_TEST)
+ if(!update||document>=MaxDocuments||!session.owns_native_workspace_device(preparation,document,revision)||
+    !requested_documents[document].load()||revision!=admitted_canvas[document].graph.revision||!live_devices[document])
+  return live_device_failure(output,capacity,"Stale or missing Alive native instrument.");
+ const bool render_owner=running.load();
+ if(!render_owner&&engine.status().ready)return live_device_failure(output,capacity,"Native audio ownership is changing.");
+ auto& bank=*live_devices[document];
+ if(!bank.stage_hosted_state(*update,output,capacity,transient))return 0;
+ if(!render_owner)bank.apply_pending();
+ return 1;
+#else
+ (void)preparation;(void)document;(void)revision;(void)update;(void)transient;
+ return live_device_failure(output,capacity,"Native instrument state updates are unavailable in this build.");
+#endif
+}
+int alive_session_stage_native_state_v1(uint64_t preparation,uint32_t document,uint64_t revision,
+ const UltraLiveDeviceStateUpdate* update,char* output,size_t capacity){
+ return stage_alive_native_state(preparation,document,revision,update,false,output,capacity);
+}
+int alive_session_stage_native_preview_v1(uint64_t preparation,uint32_t document,uint64_t revision,
+ const UltraLiveDeviceStateUpdate* update,char* output,size_t capacity){
+ return stage_alive_native_state(preparation,document,revision,update,true,output,capacity);
+}
+int alive_session_finish_native_state_v1(uint64_t preparation,uint32_t document,uint64_t revision,int cancel){
+#if defined(ULTRA_EXTERNAL_DEVICE_EXPERIMENTAL) && defined(ULTRA_ALIVE_NATIVE_TEST)
+ if(document<MaxDocuments&&session.owns_native_workspace_device(preparation,document,revision)&&live_devices[document])
+  return live_devices[document]->finish_hosted_state(cancel!=0);
+#else
+ (void)preparation;(void)document;(void)revision;(void)cancel;
+#endif
+ return ULTRA_LIVE_STATE_UNAVAILABLE;
 }
 uint32_t ultra_canvas_live_device_parameters_document(uint32_t document,uint64_t revision,uint32_t node,UltraLiveDeviceParameterState* states,uint32_t capacity){
 #ifdef ULTRA_EXTERNAL_DEVICE_EXPERIMENTAL

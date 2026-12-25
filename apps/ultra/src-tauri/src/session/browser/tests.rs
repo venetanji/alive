@@ -16,7 +16,7 @@ impl Fixture {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(root.join("source/src-tauri")).unwrap();
-        Self(root)
+        Self(root.canonicalize().unwrap())
     }
     fn write(&self, relative: &str, bytes: &[u8]) -> PathBuf {
         let path = self.0.join(relative);
@@ -172,6 +172,62 @@ fn source_bundles_are_used_without_installed_resources() {
         .entries
         .iter()
         .any(|e| e.path.as_ref() == Some(&source) && e.availability == Availability::Ready));
+}
+
+#[test]
+fn saved_native_instrument_availability_matches_playback_capability() {
+    use crate::session::native;
+    use serde_json::json;
+
+    let f = Fixture::new();
+    let values: Vec<_> = crate::canvas::live_device::ANALOG_DESCRIPTORS.iter()
+        .map(|&(_, _, _, min, _)| min).collect();
+    let patch = json!({
+        "version":1, "profile":"ultra-canvas-v1",
+        "presentation":{"version":1,"openOnLoad":false,"size":{"width":640,"height":120},"items":[]},
+        "nodes":[
+            {"id":1, "type":"live_device", "x":0, "y":0, "params":{"device":"Analog", "state":{
+                "version":1, "profile":"live12-analog-v1",
+                "dllSha256":"4528afb1fbc78d49ed92161ed13ae1df50606e2e2b2c4f28caeca0cbc1476133",
+                "guiSha256":"75940fa314699a5fe0f37a6b0ee904bd7cc2ee87fc42acce2c8cea61df55563f",
+                "graphicsSha256":"ec6ed560b42b1497fd976beff38d86424aa0c2ef59e4995e3d10ba9b68535c9d",
+                "values":values
+            }}},
+            {"id":2, "type":"signal_dac", "x":100, "y":0, "params":{"channels":"1 2"}}
+        ],
+        "edges":[{"from":1,"outlet":0,"to":2,"inlet":0},{"from":1,"outlet":1,"to":2,"inlet":1}],
+        "device":{"version":2, "kind":"instrument", "id":"org.alive.browser-test", "name":"Authored Analog",
+            "midi":{"input":{"kind":"nativeInstrument","node":1,"inlet":0,
+                "profile":"live12-analog-v1","profileVersion":1},"output":null},
+            "audio":{"input":null,"output":{"channels":2,"layout":"stereo"}},
+            "parameters":[], "presets":[]}
+    });
+    let prepared = crate::canvas::prepare(patch.clone()).unwrap();
+    let manifest = crate::canvas::device::host_manifest(&patch, &prepared.native, &prepared.live_devices).unwrap();
+    assert_eq!(manifest.presentation["items"][0]["kind"], "livePanel");
+    assert_eq!(manifest.presentation["items"][0]["target"]["node"], 1);
+    let path = f.write("user/native-note.ultra", &serde_json::to_vec(&patch).unwrap());
+    f.device("user/built-in.ultra");
+
+    let mut limits = native::NoteLimitsV1::default();
+    assert_eq!(unsafe { native::alive_session_note_limits_v1(native::V4_PROFILE_2X4, &mut limits) }, 0);
+    let discovery = f.discover();
+    let entries = users(&discovery);
+    let built_in = entries.iter().find(|entry| entry.name == "Subtractive").unwrap();
+    assert_eq!(built_in.availability, Availability::Ready);
+    let analog = entries.iter().find(|entry| entry.path.as_ref() == Some(&path)).unwrap();
+    assert_eq!(analog.name, "Authored Analog", "{:?}", analog.reason);
+    assert_eq!(analog.kind, MusicalKind::Instrument);
+    assert_eq!(analog.profile.as_deref(), Some("ultra-canvas-v1"));
+    if limits.features & native::NOTE_FEATURE_NATIVE_ADMITTED != 0 {
+        assert_eq!(analog.availability, Availability::Ready);
+        assert_eq!(analog.qualification, Qualification::Qualified);
+        assert!(analog.reason.is_none());
+    } else {
+        assert_eq!(analog.availability, Availability::Unavailable);
+        assert_eq!(analog.qualification, Qualification::Unsupported);
+        assert!(analog.reason.as_deref().unwrap().contains("Native instrument note inputs"));
+    }
 }
 
 #[test]

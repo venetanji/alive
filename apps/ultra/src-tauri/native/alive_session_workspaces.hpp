@@ -1,6 +1,7 @@
 // Included inside AliveSession; the additive dialect shares runtime ownership.
 private:
 AliveSessionDiagnosticV4 diagnostic4_{};
+unsigned workspace_native_devices_ = 0;
 static bool header_v4(unsigned version, unsigned bytes, size_t expected) noexcept {
   return version == 4 && bytes == expected;
 }
@@ -461,9 +462,9 @@ unsigned chain_member(unsigned track, unsigned member) const noexcept {
   return member ? chain.effects[member - 1] : chain.instrument;
 }
 bool envelopes_v4(const AliveSessionConfigV4 &c, clip_admission::Prepared &out,
-                  clip_admission::Envelope &placement) noexcept {
+                  clip_admission::Envelope &placement, unsigned native_devices) noexcept {
   auto proof = std::make_unique<workspace_admission::Proof>();
-  if (!prepare_midi_envelopes_v4(c, *proof))
+  if (!prepare_midi_envelopes_v4(c, *proof, native_devices))
     return false;
   out = proof->prepared;
   placement = proof->placement;
@@ -584,13 +585,13 @@ public:
 // Off-callback complete proof, also consumed by finite MIDI configuration.
 // Preparation alone does not enable the future authority or loop actions.
 bool prepare_midi_envelopes_v4(const AliveSessionConfigV4 &c,
-                               workspace_admission::Proof &out) noexcept {
+                               workspace_admission::Proof &out, unsigned native_devices = 0) noexcept {
   out = {};
   if (!bounds_v4(c, true)) {
     out.diagnostic = diagnostic4_;
     return false;
   }
-  const bool accepted = workspace_admission::build_validated(c, out);
+  const bool accepted = workspace_proof(c, out, false, native_devices);
   diagnostic4_ = out.diagnostic;
   if (!accepted)
     return reject("Complete MIDI envelope exceeds bounded preparation policy.");
@@ -644,30 +645,80 @@ bool diagnostic_v4(AliveSessionDiagnosticV4 &out) const noexcept {
   out.struct_bytes = sizeof out;
   return true;
 }
-bool validate_v4(const AliveSessionConfigV4 &c) noexcept {
+bool validate_v4(const AliveSessionConfigV4 &c, unsigned native_devices = 0) noexcept {
   if (!bounds_v4(c))
     return false;
   auto scratch = std::make_unique<clip_admission::Prepared>();
   clip_admission::Envelope placement{};
-  return envelopes_v4(c, *scratch, placement);
+  return envelopes_v4(c, *scratch, placement, native_devices);
 }
+private:
+bool workspace_proof(const AliveSessionConfigV4 &c, workspace_admission::Proof &proof,
+                     bool launch, unsigned native_devices,
+                     const std::array<unsigned, ALIVE_SESSION_V4_DEVICES> &previous_release = {}) noexcept {
+  workspace_admission::ReleaseBounds release{};
+  for (unsigned t = 0; t < c.track_count; ++t) {
+    const unsigned instrument = c.tracks[t].instrument;
+    if (instrument < c.device_count && (native_devices & (1u << instrument)))
+      release[t] = previous_release[instrument];
+  }
+  for (unsigned s = 0; native_devices && s < c.source_count; ++s) {
+    const unsigned t = c.sources[s].track;
+    const unsigned instrument = c.tracks[t].instrument;
+    if (instrument < c.device_count && (native_devices & (1u << instrument)))
+      release[t] = std::max(release[t], workspace_admission::held_bound(c, s));
+  }
+  if (!workspace_admission::build_validated(c, proof, launch, release))
+    return false;
+  for (unsigned t = 0; t < c.track_count; ++t) {
+    if (!release[t] || proof.contribution[t][0][0] <= 12)
+      continue;
+    // Leave four of the sixteen adapter records available for emergency Offs.
+    auto &diagnostic = proof.diagnostic;
+    diagnostic.error = ALIVE_SESSION_V4_EVENT_FRAME_LIMIT;
+    diagnostic.resource = ALIVE_SESSION_V4_RESOURCE_EVENTS;
+    diagnostic.window_frames = 1;
+    diagnostic.track_mask = 1u << t;
+    diagnostic.observed = proof.contribution[t][0][0];
+    diagnostic.limit = 12;
+    return false;
+  }
+  return true;
+}
+
+bool validate_workspace_graph(const AliveSessionConfigV4 &c, unsigned device_index,
+                              const UltraCanvasGraph &graph, unsigned native_devices) noexcept {
+  const auto &device = c.devices[device_index];
+  if (native_devices & (1u << device_index)) {
+#ifdef ULTRA_ALIVE_NATIVE_TEST
+    if (graph.revision == device.revision && device.kind == ALIVE_SESSION_DEVICE_INSTRUMENT &&
+        !device.parameter_count && note_inputs::native_graph(graph, device.note_node))
+      return true;
+    return reject_v4(ALIVE_SESSION_V4_GRAPH_REJECTED, "Invalid native instrument graph or scalar bindings.");
+#else
+    return reject_v4(ALIVE_SESSION_V4_FEATURE_DISABLED, "Native instruments require measured admission.");
+#endif
+  }
+  return measured_graph(device, device_index, c.events, c.event_count, graph,
+    [&](unsigned error, const char *message) { return reject_v4(error, message); });
+}
+
+public:
 bool validate_prepared_v4(const AliveSessionConfigV4 &c, const UltraCanvasGraph *graphs,
                           unsigned count, const AliveSessionAudioBufferV4 *audio,
-                          unsigned audio_count) noexcept {
+                          unsigned audio_count, unsigned native_devices = 0) noexcept {
   if (!bounds_v4(c))
     return false;
   if (count != c.device_count || (count && !graphs))
     return reject_v4(ALIVE_SESSION_V4_GRAPH_REJECTED, "Prepared workspace graph count mismatch.");
   if(!audio_bounds_v4(c,audio,audio_count))return false;
   for (unsigned d = 0; d < count; ++d)
-    if (!measured_graph(
-            c.devices[d], d, c.events, c.event_count, graphs[d],
-            [&](unsigned error, const char *message) { return reject_v4(error, message); }))
+    if (!validate_workspace_graph(c, d, graphs[d], native_devices))
       return false;
-  return validate_v4(c);
+  return validate_v4(c, native_devices);
 }
 bool configure_v4(const AliveSessionConfigV4 &c, const AliveSessionAudioBufferV4 *audio,
-                  unsigned audio_count, CanvasWorkspace &workspace) noexcept {
+                  unsigned audio_count, CanvasWorkspace &workspace, unsigned native_devices = 0) noexcept {
   if (!bounds_v4(c))
     return false;
   if(!audio_bounds_v4(c,audio,audio_count))return false;
@@ -683,9 +734,7 @@ bool configure_v4(const AliveSessionConfigV4 &c, const AliveSessionAudioBufferV4
     if (!workspace.live(device.document))
       return reject_v4(ALIVE_SESSION_V4_GRAPH_REJECTED, "Prepared root is missing.");
     const auto &graph = workspace.runtime(device.document).plan().graph;
-    if (!measured_graph(
-            device, d, c.events, c.event_count, graph,
-            [&](unsigned error, const char *message) { return reject_v4(error, message); }))
+    if (!validate_workspace_graph(c, d, graph, native_devices))
       return false;
     (*plans)[d] = workspace.runtime(device.document).plan();
     documents[device.document] = int(d);
@@ -698,11 +747,11 @@ bool configure_v4(const AliveSessionConfigV4 &c, const AliveSessionAudioBufferV4
   for (unsigned d = 0; d < CanvasWorkspace::MaxDocuments; ++d)
     if (workspace.live(d) && documents[d] < 0)
       return reject_v4(ALIVE_SESSION_V4_GRAPH_REJECTED, "Unrelated installed root.");
-  if (!envelopes_v4(c, *scratch, placement))
+  if (!envelopes_v4(c, *scratch, placement, native_devices))
     return false;
   prepared_ = *scratch;
   auto launch_proof = std::make_unique<workspace_admission::Proof>();
-  launch_admitted_ = workspace_admission::build_validated(c, *launch_proof, true);
+  launch_admitted_ = workspace_proof(c, *launch_proof, true, native_devices);
   launch_prepared_ = launch_proof->prepared;
   launch_placement_ = launch_proof->placement;
   launch_active_ = false;
@@ -710,6 +759,8 @@ bool configure_v4(const AliveSessionConfigV4 &c, const AliveSessionAudioBufferV4
   parameter_plans_ = *plans;
   document_devices_ = documents;
   mode_ = Mode::Workspaces;
+  drum_racks_ = {};
+  workspace_native_devices_ = native_devices;
   last_preparation_ = c.preparation_revision;
   active_config_=&config_storage_;
   normalize_v4(c,audio,audio_count,config());

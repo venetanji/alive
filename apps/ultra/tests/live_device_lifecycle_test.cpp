@@ -1,3 +1,4 @@
+#include "../src-tauri/native/alive_session.hpp"
 #include "../src-tauri/native/external_device/live_device.hpp"
 #include "../src-tauri/native/external_device/profiles/analog_descriptors.hpp"
 #include <cassert>
@@ -21,7 +22,9 @@ void operator delete[](void* p,std::size_t)noexcept{::operator delete(p);}
 struct UltraExternalDevice {
  std::array<bool,128> held{};
  std::array<UltraExternalMidi,16> last{};
+ std::array<float,203> parameters{};
  unsigned count=0,renders=0;
+ unsigned refuse_parameter=203;
  bool render_failure=false;
 };
 namespace {
@@ -220,13 +223,99 @@ void release_preflight_is_root_wide(){
  assert(first.releases==0&&second.releases==0&&runtime->failed());
  runtime->recover();assert(tick(*runtime)[0]==0&&first.samples==0&&second.samples==0);
 }
+
+// Exercise the session transport clear before the product admission is enabled.
+using Session=ultra::AliveSession;
+template<class Tag,auto Member> struct Access {
+ friend auto access(Tag){return Member;}
+};
+struct SessionConfig {friend auto access(SessionConfig);};
+struct TrackClear {friend auto access(TrackClear);};
+template struct Access<SessionConfig,&Session::config_storage_>;
+template struct Access<TrackClear,&Session::clear_track>;
+
+void alive_transport_clear_preserves_native_instances(){
+ auto session=std::make_unique<Session>();
+ auto workspace=std::make_unique<ultra::CanvasWorkspace>();
+ auto g=graph();ultra::CanvasPlan plan{};assert(ultra::compile_canvas(g,plan));
+ std::array<float,203> values{};
+ const UltraLiveDeviceSource source{1,1,203,0,"live12-analog-v1","test-double.dll",values.data()};
+ std::array<std::unique_ptr<ultra::LiveDeviceBank>,2> banks;
+ std::array<UltraExternalDevice*,2> owners{};
+ auto& config=(*session).*access(SessionConfig{});
+ config.track_count=config.device_count=2;
+ for(unsigned track=0;track<2;++track){
+  char error[256]{};
+  banks[track]=ultra::LiveDeviceBank::prepare(g,&source,1,error,sizeof error);
+  assert(workspace->install(track,plan,0,discard));
+  assert(banks[track]&&banks[track]->bind(workspace->runtime(track)));
+  owners[track]=devices[opened-1];
+  config.tracks[track].instrument=track;
+  auto& device=config.devices[track];
+  device.document=track;device.kind=ALIVE_SESSION_DEVICE_INSTRUMENT;
+  device.note_node=1;device.revision=1;
+ }
+ auto& first=workspace->runtime(0);
+ auto& sibling=workspace->runtime(1);
+ {
+  Realtime guard;
+  workspace->begin_callback();
+  assert(note(first,60,100)&&note(sibling,64,100));
+  assert(tick(first)[0]>0&&tick(sibling)[0]>0);
+  const auto sibling_renders=owners[1]->renders;
+  ((*session).*access(TrackClear{}))(*workspace,0,false);
+  assert(first.signal_active()&&tick(first)[0]==0);
+  assert(owners[0]->count==1&&owners[0]->last[0].status==0x80&&owners[0]->last[0].data1==60);
+  assert(owners[1]->renders==sibling_renders&&owners[1]->held[64]);
+  assert(note(first,60,100)&&tick(first)[0]>0);
+  assert(tick(sibling)[0]>0&&owners[1]->count==0);
+ }
+ for(unsigned track=0;track<2;++track)assert(workspace->runtime(track).unbind_external(1));
+}
+
+void hosted_parameter_commit_preserves_held_voice_and_rolls_back(){
+ Fixture fixture;
+ auto& bank=*fixture.bank;
+ auto& runtime=*fixture.runtime;
+ assert(note(runtime,60,100)&&tick(runtime)[0]>.0);
+ std::array<float,203> values{};
+ values[5]=.5f;values[194]=12.1f;
+ const UltraLiveDeviceStateUpdate update{1,unsigned(values.size()),values.data()};
+ char error[128]{};
+ assert(bank.stage_hosted_state(update,error,sizeof error));
+ assert(bank.finish_hosted_state(true)==ULTRA_LIVE_STATE_CANCELLED);
+ assert(bank.apply_pending()&&fixture.device->parameters[5]==0);
+
+ fixture.device->refuse_parameter=194;
+ assert(bank.stage_hosted_state(update,error,sizeof error));
+ assert(bank.apply_pending());
+ assert(bank.finish_hosted_state(false)==ULTRA_LIVE_STATE_REFUSED);
+ assert(fixture.device->parameters[5]==0&&fixture.device->parameters[194]==0);
+ assert(tick(runtime)[0]>.0&&fixture.device->held[60]);
+
+ fixture.device->refuse_parameter=203;
+ assert(bank.stage_hosted_state(update,error,sizeof error,true));
+ assert(bank.apply_pending()&&bank.finish_hosted_state(false)==ULTRA_LIVE_STATE_APPLIED);
+ std::array<UltraLiveDeviceParameterState,203> snapshot{};
+ assert(bank.parameters(1,snapshot.data(),snapshot.size())==203);
+ assert(snapshot[5].requested==0&&snapshot[5].applied==.5f);
+ assert(bank.apply_pending()&&fixture.device->parameters[5]==.5f);
+ assert(bank.stage_hosted_state(update,error,sizeof error));
+ assert(bank.apply_pending());
+ assert(bank.finish_hosted_state(false)==ULTRA_LIVE_STATE_APPLIED);
+ assert(fixture.device->parameters[5]==.5f&&fixture.device->parameters[194]==12.1f);
+ assert(tick(runtime)[0]>.0&&fixture.device->held[60]);
+}
 }
 extern "C" {
 UltraExternalDevice* ultra_external_device_open(const char*,const char*,char*,size_t){assert(!realtime&&opened<devices.size());auto* p=new UltraExternalDevice;devices[opened++]=p;return p;}
 void ultra_external_device_close(UltraExternalDevice* p){assert(!realtime);if(p){++closed;delete p;}}
 uint32_t ultra_external_device_parameter_count(const UltraExternalDevice*){return 203;}
 int ultra_external_device_parameter(const UltraExternalDevice*,uint32_t index,UltraExternalParameter* p){if(index>=203||!p)return 0;*p=ultra::AnalogLiveDeviceDescriptors[index];return 1;}
-int ultra_external_device_set_parameter(UltraExternalDevice*,uint32_t,float){assert(!realtime);++writes;return 1;}
+int ultra_external_device_set_parameter(UltraExternalDevice* p,uint32_t index,float value){
+ assert(!realtime&&index<p->parameters.size());++writes;p->parameters[index]=value;
+ return index!=p->refuse_parameter||value==0;
+}
 int ultra_external_device_reset(UltraExternalDevice*){assert(!realtime);++resets;return 1;}
 int ultra_external_device_render(UltraExternalDevice* p,uint32_t frames,float* l,float* r,const UltraExternalMidi* events,uint32_t count){
  assert(frames==1&&count<=16);++p->renders;if(p->render_failure)return 0;p->count=count;
@@ -239,6 +328,8 @@ int main(){
  deterministic_release_and_sibling();sixteen_record_bound_and_retrigger();refused_notes_quarantine();
  full_queue_and_render_failure_quarantine();fault_requires_fresh_bank_and_sustain_is_rejected();
  local_voices_filters_and_timers();continuous_time_and_conservative_teardown();release_preflight_is_root_wide();
+ alive_transport_clear_preserves_native_instances();
+ hosted_parameter_commit_preserves_held_voice_and_rolls_back();
  assert(opened==closed&&resets==0);
  std::puts("PASS: bounded native musical release, continuous ownership/time, ledger/queue refusal and conservative teardown");
 }

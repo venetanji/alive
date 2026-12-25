@@ -9,7 +9,7 @@ struct MidiBank {
   clip_admission::Prepared base_regular{},base_launch{};
   clip_admission::Envelope placement{},launch_placement{};
   uint32_t changed_sources=0;
-  bool launch_admitted=false,preview_admitted=false;
+  bool launch_admitted=false,preview_admitted=false,regular_preview_admitted=false;
 };
 struct MidiData {
   std::array<MidiBank,2> banks{};
@@ -22,6 +22,7 @@ std::unique_ptr<MidiData> midi_;
 unsigned midi_bank_=0;
 bool midi_enabled_=false,midi_ready_=false,midi_done_=false;
 uint64_t midi_epoch_=0,midi_release_seen_=0,midi_tail_=0;
+uint64_t midi_native_off_frame_=NoFrame;
 AliveMidiStateV1 midi_state_{};
 std::array<std::atomic<uint64_t>,sizeof(AliveMidiStateV1)/8> midi_published_{};
 std::array<std::array<unsigned,128>,8> midi_held_{};
@@ -36,7 +37,7 @@ const AliveSessionSourceV4& midi_source(unsigned index)const noexcept {
 }
 const clip_admission::Prepared& midi_proof(bool launch=false)const noexcept {
   if(mode_==Mode::Workspaces&&midi_){const auto& bank=midi_->banks[midi_bank_];
-    if(midi_enabled_&&bank.preview_admitted)return launch?bank.launch:bank.regular;
+    if(midi_enabled_&&(launch?bank.preview_admitted:bank.regular_preview_admitted))return launch?bank.launch:bank.regular;
     return launch?bank.base_launch:bank.base_regular;
   }
   return launch?launch_prepared_:prepared_;
@@ -45,23 +46,34 @@ const clip_admission::Envelope& placement_proof(bool launch=false)const noexcept
   if(mode_==Mode::Workspaces&&midi_)return launch?midi_->banks[midi_bank_].launch_placement:midi_->banks[midi_bank_].placement;
   return launch?launch_placement_:placement_future_;
 }
-bool midi_prove(MidiBank& bank,bool require_preview=true,
-                const workspace_admission::ReleaseBounds& release={})noexcept {
+bool midi_prove(MidiBank& bank,bool require_preview=true)noexcept {
   auto proof=std::make_unique<workspace_admission::Proof>();
-  if(!bounds_v4(bank.config,true)||!workspace_admission::build_validated(bank.config,*proof,false,release))return false;
+  std::array<unsigned, ALIVE_SESSION_V4_DEVICES> previous_release{};
+  // Retained roots can still hold notes from the previously published schedule.
+  if(workspace_native_devices_){
+    const auto& active=midi_->banks[midi_->active.load(std::memory_order_acquire)];
+    for(unsigned t=0;t<active.config.track_count;++t){
+      const unsigned instrument=active.config.tracks[t].instrument;
+      if(instrument<active.config.device_count&&(workspace_native_devices_&(1u<<instrument)))
+        previous_release[instrument]=unsigned(active.base_regular.reset[t][0]);
+    }
+  }
+  if(!bounds_v4(bank.config,true)||!workspace_proof(bank.config,*proof,false,workspace_native_devices_,previous_release))return false;
   bank.regular=bank.base_regular=proof->prepared;
   bank.placement=proof->placement;
-  bank.launch_admitted=workspace_admission::build_validated(bank.config,*proof,true,release);
+  bank.launch_admitted=workspace_proof(bank.config,*proof,true,workspace_native_devices_,previous_release);
   bank.launch=bank.base_launch=proof->prepared;
   bank.launch_placement=proof->placement;
-  bank.preview_admitted=bank.launch_admitted;
-  for(const auto* prepared:{&bank.regular,&bank.launch})
-    if(prepared->future[0][1]+MidiAllowance>32||prepared->future[0][MidiWindow]+MidiAllowance>64)bank.preview_admitted=false;
-  if(!bank.preview_admitted)return !require_preview;
-  for(auto* prepared:{&bank.regular,&bank.launch}){
-    for(unsigned w=1;w<=MidiWindow;++w)prepared->future[0][w]+=MidiAllowance;
+  const auto fits_preview=[](const clip_admission::Prepared& prepared){
+    return prepared.future[0][1]+MidiAllowance<=32&&prepared.future[0][MidiWindow]+MidiAllowance<=64;
+  };
+  bank.preview_admitted=bank.launch_admitted&&fits_preview(bank.regular)&&fits_preview(bank.launch);
+  bank.regular_preview_admitted=bank.preview_admitted||(workspace_native_devices_&&fits_preview(bank.regular));
+  for(unsigned w=1;w<=MidiWindow;++w){
+    if(bank.regular_preview_admitted)bank.regular.future[0][w]+=MidiAllowance;
+    if(bank.preview_admitted)bank.launch.future[0][w]+=MidiAllowance;
   }
-  return true;
+  return bank.preview_admitted||!require_preview;
 }
 void midi_configure(const AliveSessionConfigV4& config)noexcept {
   midi_=std::make_unique<MidiData>();midi_->banks[0].config=config;
@@ -69,6 +81,7 @@ void midi_configure(const AliveSessionConfigV4& config)noexcept {
   const auto diagnostic=diagnostic4_;const auto error=error_;
   midi_prove(midi_->banks[0],false);midi_->admitted=midi_->banks[0].preview_admitted;diagnostic4_=diagnostic;error_=error;
   midi_bank_=0;midi_enabled_=midi_ready_=midi_done_=false;midi_epoch_=midi_release_seen_=midi_tail_=0;
+  midi_native_off_frame_=NoFrame;
   midi_state_={};midi_state_.version=1;midi_state_.struct_bytes=sizeof midi_state_;midi_state_.preparation_revision=config.preparation_revision;
   midi_held_={};midi_events_={};midi_preview_pending_={};
   publication_configure(config);
@@ -78,6 +91,14 @@ void midi_publish()noexcept {
 }
 bool midi_output(unsigned track)const noexcept {
   return mode_==Mode::Workspaces&&midi_&&midi_state_.preview_track==track&&(midi_state_.preview_active||state_.absolute_frame<midi_tail_);
+}
+bool midi_native_track(unsigned track)const noexcept {
+  if(mode_!=Mode::Workspaces||!workspace_native_devices_||track>=config().track_count)return false;
+  const unsigned instrument=config().tracks[track].instrument;
+  return instrument<config().device_count&&(workspace_native_devices_&(1u<<instrument));
+}
+bool midi_native_owner()const noexcept {
+  return midi_state_.preview_active&&midi_native_track(midi_state_.preview_track);
 }
 void midi_clear_track(unsigned track)noexcept {
   midi_held_[track].fill(0);
@@ -104,7 +125,10 @@ void midi_charge(unsigned count)noexcept {
 void midi_release_note(CanvasWorkspace& workspace)noexcept {
   if(!midi_state_.preview_active)return;
   const auto track=midi_state_.preview_track,pitch=midi_state_.preview_pitch;
-  if(!midi_held_[track][pitch]){midi_charge(1);midi_note(workspace,track,pitch,0);}
+  if(!midi_held_[track][pitch]){
+    if(midi_native_track(track))midi_native_off_frame_=state_.absolute_frame;
+    midi_charge(1);midi_note(workspace,track,pitch,0);
+  }
   midi_state_.preview_active=0;midi_state_.preview_expiry=0;midi_tail_=state_.absolute_frame+24000;
 }
 bool midi_reserve_work(unsigned scans)noexcept {
@@ -113,6 +137,13 @@ bool midi_reserve_work(unsigned scans)noexcept {
   const auto allowance=clip_admission::cost(limits.optional_window);
   for(unsigned m=1;m<5;++m)if(optional_.total[m]+cost[m]>allowance[m])return false;
   optional_.charge(state_.absolute_frame,cost);trace_charge(1,cost);return true;
+}
+bool midi_stopped_preview_fits(unsigned notes)const noexcept {
+  // While stopped, only the shared MIDI allowance can add notes to the
+  // remaining scheduled history. Reserve one Off in the current frame too.
+  const auto current=unsigned(state_.absolute_frame%MidiWindow);
+  return scheduled_.total[0]-midi_events_.total[0]+MidiAllowance<=64&&
+      scheduled_.entries[current][0]+notes+1<=32;
 }
 bool midi_horizon(const clip_admission::Prepared& proof,unsigned notes)noexcept {
   const auto limits=clip_admission::policy(config().profile);
@@ -180,30 +211,48 @@ void midi_sample(CanvasWorkspace& workspace)noexcept {
   const auto release=midi_->release.load(std::memory_order_acquire);
   if(release>midi_release_seen_){midi_release_seen_=release;if(midi_state_.preview_serial<=release)midi_release_note(workspace);}
   if(midi_state_.preview_active&&state_.absolute_frame>=midi_state_.preview_expiry)midi_release_note(workspace);
+  const bool changing_schedule=midi_ready_||publication_ready_;
+  if(state_.playing&&changing_schedule){
+    if(midi_native_owner())midi_release_note(workspace);
+    // Render the reserved Preview Off before adding any schedule replacement notes.
+    if(midi_native_off_frame_==state_.absolute_frame)return;
+  }
   midi_apply_edit(workspace);
   publication_sample(workspace);
   const auto request=midi_preview_pending_;midi_preview_pending_={};if(!request.serial)return;
   midi_state_.preview_error=0;
-  if(!midi_->admitted){midi_state_.preview_error=ALIVE_MIDI_UNAVAILABLE;return;}
   if(request.track>=config().track_count||config().track_kinds[request.track]!=ALIVE_SESSION_V4_MIDI||config().tracks[request.track].instrument>=config().device_count){midi_state_.preview_error=ALIVE_MIDI_INVALID;return;}
-  if(request.serial<=release||midi_preview_epoch_!=applied_stop_){midi_state_.preview_error=ALIVE_MIDI_STOPPED;return;}
+  const bool rack_tap=request.serial==release&&drum_racks_[config().tracks[request.track].instrument];
+  if((request.serial<=release&&!rack_tap)||midi_preview_epoch_!=applied_stop_){midi_state_.preview_error=ALIVE_MIDI_STOPPED;return;}
+  const bool native=midi_native_track(request.track);
+  const bool stopped_native=native&&!state_.playing;
+  const bool rolling_native=native&&state_.playing;
+  const auto& bank=midi_->banks[midi_bank_];
+  const bool preview_admitted=launch_active_?bank.preview_admitted:bank.regular_preview_admitted;
+  if(rolling_native&&(changing_schedule||!preview_admitted||midi_proof().reset[request.track][0]>=4)){
+    midi_state_.preview_error=ALIVE_MIDI_LIMIT;return;
+  }
+  if(!native&&!midi_->admitted){midi_state_.preview_error=ALIVE_MIDI_UNAVAILABLE;return;}
   const bool same=midi_state_.preview_active&&request.track==midi_state_.preview_track&&request.pitch==midi_state_.preview_pitch;
   const unsigned release_count=midi_state_.preview_active&&!same&&!midi_held_[midi_state_.preview_track][midi_state_.preview_pitch]?1:0;
   const unsigned start_count=!same&&!midi_held_[request.track][request.pitch]?1:0;
-  const auto& bank=midi_->banks[midi_bank_];
   const auto notes=release_count+start_count;
-  if(midi_events_.total[0]+notes+1>MidiAllowance||(!midi_enabled_&&(!midi_reserve_work(0)||!midi_horizon(launch_active_?bank.launch:bank.regular,notes)))){midi_state_.preview_error=ALIVE_MIDI_LIMIT;return;}
-  midi_enabled_=true;
+  const bool frame_full=rolling_native&&scheduled_.entries[state_.absolute_frame%MidiWindow][0]+notes+1>32;
+  if(midi_events_.total[0]+notes+1>MidiAllowance||
+      frame_full||(stopped_native?!midi_stopped_preview_fits(notes):
+       (!midi_enabled_&&(!midi_reserve_work(0)||!midi_horizon(launch_active_?bank.launch:bank.regular,notes))))){midi_state_.preview_error=ALIVE_MIDI_LIMIT;return;}
+  if(!stopped_native)midi_enabled_=true;
   if(!same)midi_release_note(workspace);
   midi_state_.preview_serial=request.serial;midi_state_.preview_active=1;midi_state_.preview_track=request.track;midi_state_.preview_pitch=request.pitch;
-  midi_state_.preview_expiry=state_.absolute_frame+96000;midi_tail_=0;
+  // Give an already-released rack tap one sample of gate before the reserved Off.
+  midi_state_.preview_expiry=state_.absolute_frame+(rack_tap?1:96000);midi_tail_=0;
   if(start_count){midi_charge(1);midi_note(workspace,request.track,request.pitch,request.velocity);}
 }
 uint64_t midi_preview_epoch_=0;
 public:
 bool midi_limits(AliveMidiLimitsV1& out)const noexcept {
   if(out.version!=1||out.struct_bytes!=sizeof out)return false;
-  out={1,sizeof out,unsigned(mode_==Mode::Workspaces&&midi_&&midi_->admitted),MidiAllowance,1024,0,config().preparation_revision};return true;
+  out={1,sizeof out,unsigned(mode_==Mode::Workspaces&&midi_&&(midi_->admitted||workspace_native_devices_)),MidiAllowance,1024,0,config().preparation_revision};return true;
 }
 bool midi_snapshot(AliveMidiStateV1& out)const noexcept {
   if(out.version!=1||out.struct_bytes!=sizeof out)return false;
@@ -244,10 +293,12 @@ bool midi_edit(const AliveMidiEditV1& request)noexcept {
 }
 bool midi_preview(const AliveMidiPreviewV1& request)noexcept {
   if(request.version!=1||request.struct_bytes!=sizeof request||request.reserved||!request.serial||request.pitch>127||!request.velocity||request.velocity>127)return reject("Invalid MIDI Preview request.");
-  if(mode_!=Mode::Workspaces||!midi_||!midi_->admitted)return reject("MIDI Preview exceeds this preparation's optional work allowance.");
+  if(mode_!=Mode::Workspaces||!midi_)return reject("MIDI Preview exceeds this preparation's optional work allowance.");
   if(publication_track_inflight_.load(std::memory_order_acquire))return reject("A musical publication is changing Preview track identities.");
   if(request.preparation_revision!=config().preparation_revision||request.track>=config().track_count||request.serial<=midi_->preview_ingress)return reject("Stale MIDI Preview identity.");
-  if(config().track_kinds[request.track]!=ALIVE_SESSION_V4_MIDI||config().tracks[request.track].instrument==None)return reject("MIDI Preview requires a MIDI instrument.");
+  const unsigned instrument=config().tracks[request.track].instrument;
+  if(config().track_kinds[request.track]!=ALIVE_SESSION_V4_MIDI||instrument==None)return reject("MIDI Preview requires a MIDI instrument.");
+  if(!midi_native_track(request.track)&&!midi_->admitted)return reject("MIDI Preview exceeds this preparation's optional work allowance.");
   Command command{};command.kind=10;command.track=request.track;command.param=request.pitch;command.value=request.velocity;command.frame=request.serial;
   if(!enqueue(command))return false;
   midi_->preview_ingress=request.serial;return true;

@@ -79,7 +79,7 @@ pub(super) fn prepare(patch: Value) -> Result<Prepared, String> {
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
     lower_scope(root, &mut nodes, &mut edges)?;
-    prepare_flat(Document { version: 1, profile: "ultra-canvas-v1".into(), nodes, edges, _presentation: Value::Null, device: doc.device }, true)
+    prepare_flat(Document { version: 1, profile: "ultra-canvas-v1".into(), nodes, edges, _presentation: Value::Null, _drum_rack: None, device: doc.device }, true)
 }
 
 fn validate_scope(scope: &Scope, depth: usize, bounds: &mut Bounds) -> Result<(), String> {

@@ -53,7 +53,7 @@ fn control() -> Control {
     initial.saved.score.sources.retain(|s| s.track_id() != id);
     initial.saved.score.placements.retain(|p| p.track_id != id);
     let utility = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/utility.ultra");
-    let effect = capture_device(&utility, &initial.saved.score).unwrap();
+    let effect = capture_device(&utility, &initial.saved.score, None).unwrap();
     initial.saved.score.tracks[0].effects.push(effect);
     let prepared = prepare(&initial.saved, &initial.origin).unwrap();
     c.accepted_serial = c.host.install(prepared).unwrap();
@@ -79,7 +79,7 @@ fn load(c: &mut Control, anchor: &str, path: &Path) -> Result<(), String> {
         None,
         c.generation,
         c.edit_revision,
-        || Ok(Some(path.to_owned())),
+        None, || Ok(Some(path.to_owned())),
     )
 }
 
@@ -282,13 +282,13 @@ fn automatic_instrument_and_structural_history_keep_version_transport_and_pendin
                 None,
                 generation,
                 revision,
-                || panic!("authorization must precede dependency access")
+                None, || panic!("authorization must precede dependency access")
             )
             .is_err());
         assert_eq!(retained(&c), before);
     }
     let mut chosen = 0;
-    c.device_edit(&anchor, "loadNewTrack", None, None, 7, 0, || {
+    c.device_edit(&anchor, "loadNewTrack", None, None, 7, 0, None, || {
         chosen += 1;
         Ok(None)
     })
@@ -297,7 +297,7 @@ fn automatic_instrument_and_structural_history_keep_version_transport_and_pendin
     assert_eq!(retained(&c), before);
     // An explicit Audio-track instrument drop must still refuse instead of adding a track.
     assert!(c
-        .device_edit(&anchor, "load", None, None, 7, 0, || panic!(
+        .device_edit(&anchor, "load", None, None, 7, 0, None, || panic!(
             "Audio drops refuse before dependency access"
         ))
         .is_err());
@@ -327,7 +327,7 @@ fn automatic_instrument_and_structural_history_keep_version_transport_and_pendin
             None,
             c.generation,
             c.edit_revision,
-            || panic!("rolling admission must not open a dependency")
+            None, || panic!("rolling admission must not open a dependency")
         )
         .unwrap_err()
         .contains("Stop transport"));
@@ -360,7 +360,7 @@ fn automatic_instrument_and_structural_history_keep_version_transport_and_pendin
             None,
             c.generation,
             c.edit_revision,
-            || panic!("pending admission must not open a dependency")
+            None, || panic!("pending admission must not open a dependency")
         )
         .unwrap_err()
         .contains("awaiting playback"));

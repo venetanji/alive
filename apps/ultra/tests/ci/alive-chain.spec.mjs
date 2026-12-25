@@ -185,17 +185,17 @@ test('track loop strip follows native phase and installed region without estimat
   expect(await page.evaluate(()=>window.calls.filter(c=>c.name!=='alive_current'))).toEqual([]);
 });
 
-test('compact transport centers its controls and distinguishes the two nudge icons',async({page})=>{
+test('the single transport strip leaves its drag surface and live controls reachable',async({page})=>{
   await openSession(page);
-  const down=page.getByRole('button',{name:'Phase Nudge Down unavailable',exact:true}),up=page.getByRole('button',{name:'Phase Nudge Up unavailable',exact:true});
-  expect(await down.locator('path').getAttribute('d')).not.toBe(await up.locator('path').getAttribute('d'));
-  for(const control of [down,up,page.locator('#return-all')]){
-    const b=await control.boundingBox(),s=await control.locator('svg').boundingBox();
+  const strip=page.locator('header.transport[data-tauri-drag-region]');
+  await expect(strip).toHaveCount(1);
+  await expect(strip.locator('.transport-unavailable')).toHaveCount(0);
+  for(const id of ['start','stop','return-all']){
+    const button=strip.locator('#'+id),b=await button.boundingBox(),s=await button.locator('svg').boundingBox();
     expect(Math.abs(b.y+b.height/2-s.y-s.height/2)).toBeLessThanOrEqual(1);
     expect(Math.abs(b.x+b.width/2-s.x-s.width/2)).toBeLessThanOrEqual(1);
   }
-  const select=page.locator('#launch-quantization');expect(await select.evaluate(e=>getComputedStyle(e).appearance)).toBe('none');
-  await expect(down).toBeDisabled();await expect(up).toBeDisabled();
+  await expect(page.locator('#application-menus')).toBeHidden();
 });
 
 for(const size of [{width:800,height:600},{width:1280,height:800},{width:1440,height:900}])test(`stacked Clip fits without outer scrolling and separates the Device row at ${size.width}`,async({page},testInfo)=>{
@@ -432,7 +432,7 @@ test('wrapped compact Clip toolbar leaves velocity controls inside their editor'
 test('Save has one real owner inside File and retains native acknowledgement',async({page})=>{
   await openSession(page);
   await expect(page.locator('#application-menus > button')).toHaveCount(0);
-  await page.getByRole('button',{name:'File menu',exact:true}).click();
+  await openMenuGroup(page,'File');
   await expect(page.locator('#file-menu #save')).toBeVisible();
   await expect(page.locator('#file-menu button').filter({hasText:/^Save(?:Ctrl\+S)?$/})).toHaveCount(1);
   await saveSession(page);
@@ -541,9 +541,9 @@ test('Display options keyboard navigation preserves drafts and follows actual pa
 test('browser preview disables native-only menu commands and retains local Help',async({page})=>{
   await page.goto('/alive.html');
   await expect(page.locator('#start')).toBeDisabled();await expect(page.locator('#start')).toHaveCSS('opacity','0.5');
-  await page.getByRole('button',{name:'File menu',exact:true}).click();await expect(page.getByRole('button',{name:'New session',exact:true})).toBeDisabled();
-  await page.getByRole('button',{name:'Playback menu',exact:true}).click();await expect(page.getByRole('button',{name:'Start',exact:true})).toBeDisabled();
-  await page.getByRole('button',{name:'Help menu',exact:true}).click();await expect(page.getByRole('button',{name:'Toggle contextual Help',exact:true})).toBeEnabled();
+  await openMenuGroup(page,'File');await expect(page.getByRole('button',{name:'New session',exact:true})).toBeDisabled();
+  await openMenuGroup(page,'Playback');await expect(page.getByRole('button',{name:'Start',exact:true})).toBeDisabled();
+  await openMenuGroup(page,'Help');await expect(page.getByRole('button',{name:'Toggle contextual Help',exact:true})).toBeEnabled();
 });
 
 test('source disclosure remains available when switching workspaces',async({page})=>{
@@ -574,17 +574,17 @@ test('End resize exposes the full Clip Launch Quantization control at 1440',asyn
 for(const size of [{width:800,height:600},{width:1280,height:800},{width:1440,height:900}])test(`application menus provide passive, reachable commands at ${size.width}`,async({page},testInfo)=>{
   await page.setViewportSize(size);await openSession(page);const gain=page.getByRole('spinbutton',{name:'Pulse gain',exact:true});await gain.fill('0.713');
   for(const label of ['File','Edit','Create','Playback','View','Navigate','Options','Help']){
-    const summary=page.getByRole('button',{name:`${label} menu`,exact:true});await summary.click();const menu=summary.locator('..');
+    const summary=await openMenuGroup(page,label);const menu=summary.locator('..');
     await expect(menu).toHaveAttribute('open','');const box=await menu.locator('.app-menu-items').boundingBox();expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(size.width);
     await summary.press('Escape');await expect(menu).not.toHaveAttribute('open','');await expect(summary).toBeFocused();
   }
   await expect(gain).toHaveValue('0.713');expect(await page.evaluate(()=>window.calls.filter(c=>c.name!=='alive_current'))).toEqual([]);
-  await page.getByRole('button',{name:'View menu',exact:true}).click();await expect(page.getByRole('button',{name:'Toggle Browser',exact:true})).toBeEnabled();
+  await openMenuGroup(page,'View');await expect(page.getByRole('button',{name:'Toggle Browser',exact:true})).toBeEnabled();
   await expect(page.getByRole('button',{name:'Toggle Browser',exact:true})).toHaveAttribute('aria-pressed','true');
   await page.screenshot({path:testInfo.outputPath(`application-menu-${size.width}.png`)});
   await page.getByRole('button',{name:'Toggle Browser',exact:true}).click();await expect(page.locator('#workspace-browser')).toBeHidden();
-  await page.getByRole('button',{name:'View menu',exact:true}).click();await expect(page.getByRole('button',{name:'Toggle Browser',exact:true})).toHaveAttribute('aria-pressed','false');await page.keyboard.press('Escape');
-  await page.getByRole('button',{name:'Edit menu',exact:true}).click();await expect(page.getByRole('button',{name:'Undo',exact:true}).last()).toBeDisabled();await page.keyboard.press('Escape');
+  await openMenuGroup(page,'View');await expect(page.getByRole('button',{name:'Toggle Browser',exact:true})).toHaveAttribute('aria-pressed','false');await page.keyboard.press('Escape');
+  await openMenuGroup(page,'Edit');await expect(page.getByRole('button',{name:'Undo',exact:true}).last()).toBeDisabled();await page.keyboard.press('Escape');
   await page.locator('#toggle-browser').click();
   await expect(gain).toHaveValue('0.713');expect(await page.evaluate(()=>window.calls.filter(c=>c.name!=='alive_current'))).toEqual([]);
 });
@@ -592,7 +592,7 @@ for(const size of [{width:800,height:600},{width:1280,height:800},{width:1440,he
 test('menu keyboard navigation and shortcuts respect drafts, editable fields and dialogs',async({page},testInfo)=>{
   await page.setViewportSize({width:1280,height:800});await openSession(page);
   const gain=page.getByRole('spinbutton',{name:'Pulse gain',exact:true});await gain.fill('0.713');
-  const summary=page.getByRole('button',{name:'Create menu',exact:true});await summary.click();await summary.press('ArrowDown');
+  const summary=await openMenuGroup(page,'Create');await summary.press('ArrowDown');
   await expect(page.getByRole('button',{name:'Insert Audio Track',exact:true}).last()).toBeFocused();
   await page.keyboard.press('ArrowDown');await expect(page.getByRole('button',{name:'Insert MIDI Track',exact:true}).last()).toBeFocused();
   await page.keyboard.press('Escape');await expect(summary).toBeFocused();await expect(gain).toHaveValue('0.713');
@@ -601,16 +601,16 @@ test('menu keyboard navigation and shortcuts respect drafts, editable fields and
   const field=page.locator('#menu-editable'),help=page.locator('#info-view');await field.focus();await field.press('?');await field.press('Control+s');await expect(field).toHaveText('?');await expect(help).toBeVisible();
   await page.evaluate(()=>{const dialog=document.createElement('dialog');dialog.id='menu-modal';dialog.innerHTML='<button>Modal button</button>';document.body.append(dialog);dialog.showModal();});
   await page.locator('#menu-modal button').focus();await page.keyboard.press('?');await expect(help).toBeVisible();await page.keyboard.press('Space');await expect(help).toBeVisible();
-  await page.evaluate(()=>document.querySelector('#menu-modal').close());await summary.focus();await page.keyboard.press('?');await expect(help).toBeHidden();await page.keyboard.press('?');await expect(help).toBeVisible();
+  await page.evaluate(()=>document.querySelector('#menu-modal').close());await page.getByRole('button',{name:'Application menu',exact:true}).focus();await page.keyboard.press('?');await expect(help).toBeHidden();await page.keyboard.press('?');await expect(help).toBeVisible();
   await page.evaluate(()=>{document.querySelector('#menu-editable').remove();document.querySelector('#menu-modal').remove();});
   await page.screenshot({path:testInfo.outputPath('menu-help-keyboard.png')});await expect(gain).toHaveValue('0.713');expect(await page.evaluate(()=>window.calls.filter(c=>c.name!=='alive_current'))).toEqual([]);
 });
 
 test('Tab leaving a menu dismisses it without stealing focus, and Escape stays local',async({page})=>{
-  await openSession(page);const summary=page.getByRole('button',{name:'Create menu',exact:true}),menu=summary.locator('..');
-  await summary.click();const last=menu.locator('button:not(:disabled)').last();await last.focus();await expect(last).toBeFocused();await page.keyboard.press('Tab');
+  await openSession(page);const summary=await openMenuGroup(page,'Create'),menu=summary.locator('..');
+  const last=menu.locator('button:not(:disabled)').last();await last.focus();await expect(last).toBeFocused();await page.keyboard.press('Tab');
   await expect(menu).not.toHaveAttribute('open','');const focused=await page.evaluate(()=>document.activeElement?.getAttribute('aria-label'));expect(focused).not.toBe('Create menu');
-  await page.keyboard.press('Escape');expect(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label'))).toBe(focused);
+  await page.keyboard.press('Escape');await expect(page.getByRole('button',{name:'Application menu',exact:true})).toBeFocused();
   expect(await page.evaluate(()=>window.calls.filter(c=>c.name!=='alive_current'))).toEqual([]);
 });
 
@@ -623,7 +623,7 @@ test('contextual Help keeps a stable accessible name while describing a device c
 });
 
 test('Create menu keeps shortcut text aligned with its command',async({page})=>{
-  await page.setViewportSize({width:800,height:600});await openSession(page);await page.getByRole('button',{name:'Create menu',exact:true}).click();
+  await page.setViewportSize({width:800,height:600});await openSession(page);await openMenuGroup(page,'Create');
   const item=page.getByRole('button',{name:'Insert MIDI Track',exact:true}).last(),bounds=await item.boundingBox(),key=await item.locator('kbd').boundingBox();
   expect(Math.abs((bounds.y+bounds.height/2)-(key.y+key.height/2))).toBeLessThanOrEqual(2);
 });
@@ -661,7 +661,7 @@ for(const size of [{width:800,height:600},{width:1280,height:800},{width:1440,he
   await page.setViewportSize(size);await openSession(page);await page.locator('#detail-devices').click();
   await page.screenshot({path:testInfo.outputPath(`workspace-default-${size.width}.png`)});
   for(const label of ['File','Create','Playback','Navigate']){
-    const summary=page.getByRole('button',{name:`${label} menu`,exact:true});await summary.click();
+    const summary=await openMenuGroup(page,label);
     await page.screenshot({path:testInfo.outputPath(`menu-${label.toLowerCase()}-${size.width}.png`)});
     await summary.press('Escape');
   }
@@ -669,7 +669,7 @@ for(const size of [{width:800,height:600},{width:1280,height:800},{width:1440,he
 });
 
 test('an open Playback menu follows the actual transport enabled state',async({page})=>{
-  await openSession(page);await page.getByRole('button',{name:'Playback menu',exact:true}).click();
+  await openSession(page);await openMenuGroup(page,'Playback');
   const start=page.getByRole('button',{name:'Start',exact:true}),stop=page.getByRole('button',{name:'Stop',exact:true});
   await expect(start).toBeEnabled();await expect(stop).toBeEnabled();await expect(page.getByRole('button',{name:'Loop',exact:true})).toHaveAttribute('aria-pressed','true');
   await page.evaluate(()=>{window.sessionSnapshot.state.playing=1;});await expect(start).toBeDisabled();await expect(stop).toBeEnabled();
@@ -995,13 +995,13 @@ for(const size of [{width:800,height:600},{width:1280,height:800}])test(`Alive c
   await expect(page.locator('#new')).toBeHidden();
   await file.locator('summary').click();
   await expect(page.locator('#new')).toBeVisible();
-  await page.locator('#session-title').click();
+  await page.locator('#position').click();
   await expect(page.locator('#new')).toBeHidden();
   const add=page.locator('#browser-add-menu');
   await expect(page.locator('#insert-audio-track')).toBeHidden();
   await add.locator('summary').click();
   await expect(page.locator('#insert-audio-track')).toBeVisible();
-  await page.locator('#session-title').click();
+  await page.locator('#position').click();
   await expect(page.locator('#insert-audio-track')).toBeHidden();
   await page.locator('#view-arrangement').click();
   await expect(info).toBeVisible();
@@ -2120,7 +2120,7 @@ test('deletion respects editable fields, drafts, menus, modifiers and stopped tr
   await field.fill('1777');await field.press('Backspace');await field.fill('1777');await device.click();await device.press('Delete');
   await expect(page.locator('#notice')).toContainText('unfinished');await expect(field).toHaveValue('1777');
   await field.focus();await field.press('Escape');await device.click();await device.press('Control+Delete');
-  await page.getByRole('button',{name:'File menu',exact:true}).click();await page.keyboard.press('Delete');await page.keyboard.press('Escape');
+  await openMenuGroup(page,'File');await page.keyboard.press('Delete');await page.keyboard.press('Escape');
   await page.evaluate(()=>window.sessionSnapshot.state.playing=1);await expect(page.locator('#start')).toBeDisabled();await device.press('Delete');
   await expect(page.locator('#notice')).toContainText('Stop transport');
   expect(await page.evaluate(()=>window.calls.filter(c=>['alive_device','alive_workspace_track'].includes(c.name)))).toEqual([]);
@@ -2223,7 +2223,15 @@ test('removing a track releases its detached cached rack and parked draft',async
   expect(await page.evaluate(()=>window.calls.filter(c=>c.name==='alive_base'))).toEqual([]);
 });
 
+async function openMenuGroup(page,label){
+  const popup=page.locator('#application-menu');
+  if(!await popup.evaluate(menu=>menu.open))await page.getByRole('button',{name:'Application menu',exact:true}).click();
+  const group=page.getByRole('button',{name:label+' menu',exact:true});
+  await group.click();
+  return group;
+}
+
 async function saveSession(page){
-  if(!await page.locator('#file-menu').evaluate(menu=>menu.open))await page.getByRole('button',{name:'File menu',exact:true}).click();
+  if(!await page.locator('#file-menu').evaluate(menu=>menu.open))await openMenuGroup(page,'File');
   await page.locator('#save').click();
 }

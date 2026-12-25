@@ -1,6 +1,7 @@
 #include "external_device.h"
 #include <cstdio>
 #if defined(ULTRA_EXTERNAL_DEVICE_EXPERIMENTAL) && defined(__linux__) && defined(__x86_64__)
+#include "device_profiles.hpp"
 #include "pe_image.hpp"
 #include <algorithm>
 #include <array>
@@ -39,8 +40,6 @@ struct UltraExternalDevice {
  ~UltraExternalDevice(){if(instance&&!poisoned)invoke(2,{reinterpret_cast<uintptr_t>(instance)});image.reset();ultra_shim_context_destroy(shim);}
 };
 namespace {
-constexpr const char* electric="66a42b09161ca7d48861e1980523e2cb44dd4f08fbd04ac9c4231a56d79b2be8";
-constexpr const char* analog="4528afb1fbc78d49ed92161ed13ae1df50606e2e2b2c4f28caeca0cbc1476133";
 void require(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
 template<class T>T heap_value(void* shim,uintptr_t address){require(ultra_shim_readable(shim,reinterpret_cast<void*>(address),sizeof(T)),"device heap metadata out of tracked allocation bounds");T result;std::memcpy(&result,reinterpret_cast<void*>(address),sizeof(T));return result;}
 int fail(UltraExternalDevice* device,const char* message){if(device)std::snprintf(device->error.data(),device->error.size(),"%s",message);return 0;}
@@ -49,7 +48,8 @@ extern "C" {
 UltraExternalDevice* ultra_external_device_open(const char* path,const char* expected,char* error,size_t capacity){
  try{
   require(path&&path[0]&&expected,"device path and hash are required");
-  require(std::strcmp(expected,electric)==0||std::strcmp(expected,analog)==0,"device resource hash is not qualified");
+  const auto* profile=ultra::live_device_profile_by_digest(expected);
+  require(profile,"device resource hash is not qualified");
   std::ifstream input(path,std::ios::binary|std::ios::ate);require(bool(input),"cannot open local device resource");
   const auto size=input.tellg();require(size>0&&size<=16*1024*1024,"invalid device resource length");
   std::vector<uint8_t> bytes(static_cast<size_t>(size));input.seekg(0);require(bool(input.read(reinterpret_cast<char*>(bytes.data()),size)),"device resource read failed");
@@ -57,12 +57,14 @@ UltraExternalDevice* ultra_external_device_open(const char* path,const char* exp
   auto device=std::make_unique<UltraExternalDevice>();device->shim=ultra_shim_context_create();require(device->shim,"device adapter allocation failed");device->image=std::make_unique<ultra_external::PeImage>(bytes,device->shim);
   uintptr_t instance=0;require(device->invoke(1,{},&instance),device->error.data());require(instance,"device instance creation failed");device->instance=reinterpret_cast<void*>(instance);
   const auto synth=heap_value<uintptr_t>(device->shim,instance+8);
-  require(synth<=UINTPTR_MAX-0xe0068,"device metadata address overflow");
-  const auto first=heap_value<uintptr_t>(device->shim,synth+0xe0060),last=heap_value<uintptr_t>(device->shim,synth+0xe0068);
-  const unsigned expected_count=std::strcmp(expected,analog)==0?203:33;
-  require(last>=first&&last-first==expected_count*28u&&ultra_shim_readable(device->shim,reinterpret_cast<void*>(first),last-first),"qualified parameter table layout changed");
+  const auto begin_offset=profile->descriptor_begin_offset,end_offset=profile->descriptor_end_offset;
+  require(synth<=UINTPTR_MAX-std::max(begin_offset,end_offset),"device metadata address overflow");
+  const auto first=heap_value<uintptr_t>(device->shim,synth+begin_offset),last=heap_value<uintptr_t>(device->shim,synth+end_offset);
+  const unsigned expected_count=profile->parameter_count;
+  const auto record_bytes=profile->descriptor_record_size;
+  require(record_bytes==28&&last>=first&&last-first==expected_count*record_bytes&&ultra_shim_readable(device->shim,reinterpret_cast<void*>(first),last-first),"qualified parameter table layout changed");
   for(unsigned i=0;i<expected_count;++i){
-   const uintptr_t descriptor=first+i*28;
+   const uintptr_t descriptor=first+i*record_bytes;
    UltraExternalParameter p{i,heap_value<uint8_t>(device->shim,descriptor+8),heap_value<int32_t>(device->shim,descriptor),heap_value<int32_t>(device->shim,descriptor+4),heap_value<int32_t>(device->shim,descriptor+12),heap_value<float>(device->shim,descriptor+16),heap_value<float>(device->shim,descriptor+20),heap_value<float>(device->shim,descriptor+24)};
    require(p.initialized<=1&&std::isfinite(p.minimum)&&std::isfinite(p.maximum)&&p.minimum<=p.maximum,"invalid qualified parameter descriptor");device->parameters.push_back(p);
   }

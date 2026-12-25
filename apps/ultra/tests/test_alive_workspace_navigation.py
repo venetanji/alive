@@ -85,7 +85,7 @@ class NavigationTest(unittest.TestCase):
                                    wait_for=lambda name: Control())
         navigation.install(ui, types.SimpleNamespace(scope='Alive'), None, None)
         ui.click('Save session')
-        self.assertEqual(calls, ['File menu', 'Save session'])
+        self.assertEqual(calls, ['Application menu', 'File menu', 'Save session'])
 
     def test_source_disclosure_uses_owned_input_before_placing_an_arrangement_source(self):
         calls = []
@@ -250,7 +250,7 @@ class NavigationTest(unittest.TestCase):
                                    wait_for=lambda name: Control())
         navigation.install(ui, types.SimpleNamespace(scope='Alive'), None, None)
         ui.click('Open session')
-        self.assertEqual(calls, ['File menu', 'Open session'])
+        self.assertEqual(calls, ['Application menu', 'File menu', 'Open session'])
 
     def test_legacy_detail_selection_only_opens_an_inactive_independent_view(self):
         calls = []

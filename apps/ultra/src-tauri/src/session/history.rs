@@ -31,6 +31,12 @@ impl Projection {
         let mut document=live.clone();document.title=self.title.clone();document.tempo=self.tempo;document.length_beats=self.length_beats;document.loop_enabled=self.loop_enabled;document.loop_start_beats=self.loop_start_beats;document.loop_end_beats=self.loop_end_beats;document.sources=self.sources.clone();document.placements=self.placements.clone();
         document.tracks=self.tracks.iter().map(|target|{
             let mut track=live.tracks.iter().find(|t|t.id==target.id).cloned().unwrap_or_else(||super::workspaces::TrackV4{id:target.id.clone(),name:target.name.clone(),color:target.color.clone(),chain:target.chain.clone(),effects:target.effects.clone(),slots:target.slots.clone(),gain:1.,mute:false,solo:false});
+            if let (super::workspaces::ChainV4::Midi { instrument: Some(current) },
+                    super::workspaces::ChainV4::Midi { instrument: Some(saved) }) = (&mut track.chain, &target.chain) {
+                if current.instance_id == saved.instance_id && current.source_sha256 == saved.source_sha256 {
+                    current.native_sources.clone_from(&saved.native_sources);
+                }
+            }
             track.name=target.name.clone();track.color=target.color.clone();track.slots=target.slots.clone();track
         }).collect();Ok(document)
     }

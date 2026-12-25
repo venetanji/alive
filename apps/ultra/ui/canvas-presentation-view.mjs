@@ -1,5 +1,7 @@
 import {createDial,createSlider,createNumber,createToggle,createMenu,createRadioGroup,createButton} from './live-controls.mjs';
 import {createLiveDeviceView} from './live-device-view.mjs';
+import {createAnalogPanelPages} from './live-profiles/analog/panel-pages.mjs';
+import {analogKeyTracking} from './live-profiles/analog/alive-controls.mjs';
 
 const scopeKey=scope=>JSON.stringify([scope?.ownerId,scope?.generation,scope?.instanceId,scope?.sourceRevision]);
 const factories={dial:createDial,slider:createSlider,number:createNumber,toggle:createToggle,menu:createMenu,radio:createRadioGroup,button:createButton};
@@ -71,15 +73,22 @@ export function mountPresentation({doc,root,presentation,host,mode='preview',onE
   function mountPanel(item,box){
     const status=make('div','presentation-panel-status','Loading device panel…'),cancel=make('button','presentation-panel-cancel','Cancel draft');status.setAttribute('role','status');cancel.hidden=true;box.append(status,cancel);
     let body=null,bindings=null,candidate=null,original=null,gesture=null,queued=null,scheduled=false,serial=0,revoked=false,pending=null,pendingPhase=null,failure=null,ready,cancelling=false,touched=new Set(),invalidated=false;
-    const authorized=()=>active()&&!revoked&&!bindings?.snapshot().disconnected;
+    const disconnected=()=>bindings?.disconnected??bindings?.snapshot().disconnected;
+    const authorized=()=>active()&&!revoked&&!disconnected();
     const snapshot=()=>structuredClone(bindings.snapshot().values);
     const changes=()=>Object.fromEntries([...touched].map(key=>[key,candidate[key]]));
     function edit(binding,value,phase,internal=false){
-      if(!authorized()||(!internal&&freezes&&!capturing)||binding.getState().enabled!==true||pendingPhase==='commit'||failure)return false;
-      const bindingId=binding.bindingId;
-      if(!gesture){original=snapshot();candidate=structuredClone(original);gesture=host.beginSourceGesture(item.target.node);}
-      if(!Object.hasOwn(candidate,bindingId))throw Error(`Panel binding ${bindingId} is absent from complete source state.`);
-      candidate[bindingId]=value;touched.add(bindingId);
+      if(!authorized()||pendingPhase==='commit')return false;
+      if(phase==='cancel'){
+        if(!gesture)return false;
+        if(failure){cancelDrafts().catch(error=>report(error,status));return true;}
+      }else{
+        if((!internal&&freezes&&!capturing)||binding.getState().enabled!==true||failure)return false;
+        const bindingId=binding.bindingId;
+        if(!gesture){original=snapshot();candidate=structuredClone(original);gesture=host.beginSourceGesture(item.target.node);}
+        if(!Object.hasOwn(candidate,bindingId))throw Error(`Panel binding ${bindingId} is absent from complete source state.`);
+        candidate[bindingId]=value;touched.add(bindingId);
+      }
       queued={scope,sourceNode:item.target.node,gestureId:gesture,phase,values:phase==='cancel'?{}:changes(),serial:++serial};
       if(!scheduled){scheduled=true;queueMicrotask(flush);}
       return true;
@@ -119,15 +128,36 @@ export function mountPresentation({doc,root,presentation,host,mode='preview',onE
       cancelling=false;status.hidden=true;cancel.hidden=true;body?.refresh();onDraftsCancelled();
     }
     cancel.addEventListener('click',()=>{cancelDrafts().catch(error=>report(error,status));});
-    const view={refresh:()=>{if(bindings?.snapshot().disconnected&&!invalidated){invalidated=true;queueMicrotask(onInvalidated);}if(!authorized()&&(gesture||queued||failure||body?.hasDraft())){status.textContent='Device panel changed. Cancel the retained draft to continue.';status.hidden=false;cancel.hidden=false;for(const control of body?.element.querySelectorAll('input,select,button')??[])control.disabled=true;}body?.refresh();},hasDraft:()=>!!gesture||!!queued||!!pending||!!failure||!!body?.hasDraft(),failed:()=>!!failure,settleDrafts,cancelDrafts,dispose(){revoked=true;serial++;queued=null;bindings?.disconnect();body?.dispose();onControlsChanged();}};views.push(view);
+    const cancelTransient=()=>{if(gesture)host.cancelSourceGesture?.(gesture);};
+    const view={refresh:()=>{if(disconnected()&&!invalidated){invalidated=true;queueMicrotask(onInvalidated);}if(!authorized()&&(gesture||queued||failure||body?.hasDraft())){cancelTransient();status.textContent='Device panel changed. Cancel the retained draft to continue.';status.hidden=false;cancel.hidden=false;for(const control of body?.element.querySelectorAll('input,select,button')??[])control.disabled=true;}body?.refresh();},hasDraft:()=>!!gesture||!!queued||!!pending||!!failure||!!body?.hasDraft(),failed:()=>!!failure,settleDrafts,cancelDrafts,dispose(){revoked=true;serial++;queued=null;cancelTransient();bindings?.disconnect();body?.dispose();onControlsChanged();}};views.push(view);
     ready=Promise.resolve().then(()=>{if(authorized())return host.acquirePanel({scope,sourceNode:item.target.node,profile:item.target.profile});}).then(result=>{
       if(!result)return;if(!authorized()){result.bindings?.disconnect();return;}
       const resources=result.resources;bindings=result.bindings;
       if(!resources?.identity||!resources.layout||!bindings?.snapshot||!bindings.resolveBinding)throw Error('Device panel resources or bindings are unavailable.');
-      body=createLiveDeviceView(doc,{layout:resources.layout,gui:resources.gui,graphics:resources.graphics,isCurrent:authorized,resolveBinding:(connection,node,options)=>{
-        const binding=bindings.resolveBinding(connection,node,options);if(!binding)return null;const bindingId=binding.bindingId;
-        return{...binding,getState:()=>{const state=binding.getState(),focused=retainedFocus?.binding===JSON.stringify([connection?.scope??[],connection?.expression??'']);if(focused&&!failure&&state.enabled){retainedFocus.input.readOnly=retainedFocus.readOnly;retainedFocus=null;}return{...state,enabled:authorized()&&(!freezes||capturing)&&pendingPhase!=='commit'&&((!failure&&state.enabled)||focused),value:candidate&&Object.hasOwn(candidate,bindingId)?candidate[bindingId]:state.value};},onInput:v=>edit(binding,v,'preview'),onChange:v=>edit(binding,v,'commit'),onCancel:v=>edit(binding,v,'cancel')};
-      },evaluateExpression:(...args)=>bindings.evaluateExpression?.(...args),onError:e=>report(e,status)});
+      const wrap=(binding,focusKey)=>{
+        if(!binding)return null;
+        return{...binding,getState:()=>{const state=binding.getState(),focused=retainedFocus?.binding===focusKey;if(focused&&!failure&&state.enabled){retainedFocus.input.readOnly=retainedFocus.readOnly;retainedFocus=null;}return{...state,enabled:authorized()&&(!freezes||capturing)&&pendingPhase!=='commit'&&((!failure&&state.enabled)||focused),value:candidate&&Object.hasOwn(candidate,binding.bindingId)?candidate[binding.bindingId]:state.value};},onInput:v=>edit(binding,v,'preview'),onChange:v=>edit(binding,binding.displayValue&&binding.options&&typeof v==='string'?Number(v):v,'commit'),onCancel:v=>edit(binding,v,'cancel')};
+      };
+      body=createLiveDeviceView(doc,{layout:resources.layout,gui:resources.gui,graphics:resources.graphics,isCurrent:authorized,
+        exposePages:typeof bindings.parameters==='function',
+        resolveBinding:(connection,node,options)=>wrap(bindings.resolveBinding(connection,node,options),JSON.stringify([connection?.scope??[],connection?.expression??''])),
+        evaluateExpression:(...args)=>bindings.evaluateExpression?.(...args),onError:e=>report(e,status)});
+      if(bindings.parameters){
+        if(mode==='performance'&&presentation.items.length===1&&item.rect.x===0&&item.rect.y===0)
+          viewport.classList.add('presentation-panel-fit');
+        const wrapParameter=binding=>wrap(binding,JSON.stringify(['parameter',binding.bindingId]));
+        const tracking=bindings.parameters().filter(binding=>analogKeyTracking.includes(binding.bindingId)).map(wrapParameter);
+        const read=()=>{
+          const states=tracking.map(binding=>binding.getState());
+          return{visible:states.length===2&&states.every(state=>state.value===0),enabled:!gesture&&states.every(state=>state.enabled)};
+        };
+        const enable=()=>{
+          const state=read();
+          if(!state.visible||!state.enabled)return;
+          try{for(const binding of tracking)binding.onChange(.5);}catch(error){report(error,status);}
+        };
+        body=createAnalogPanelPages(doc,body,page=>bindings.parameters(page).map(wrapParameter),{read,enable});
+      }
       box.replaceChildren(body.element,status,cancel);status.hidden=true;onControlsChanged();
     }).catch(error=>{if(authorized()){status.setAttribute('role','alert');report(error,status);}});
   }

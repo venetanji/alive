@@ -19,7 +19,7 @@ typedef struct UltraExternalMidi {
 
 /* Experimental in-process Linux x86-64 host; not admitted to ordinary builds.
  * Serialized calls only. Raw DLL faults are NOT isolated from the host.
- * Open creates one instance at 48 kHz, for the two exact qualified hashes only.
+ * Open creates one instance at 48 kHz for an exact qualified image hash.
  * No DLL startup/TLS or Windows UI is run. */
 UltraExternalDevice* ultra_external_device_open(const char* dll_path,
  const char* expected_sha256,char* error,size_t error_capacity);

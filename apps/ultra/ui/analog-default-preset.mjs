@@ -6,10 +6,16 @@ export function parseAnalogDefaultPresetXml(xml,{DOMParser:Parser=globalThis.DOM
  if(/<!DOCTYPE|<!ENTITY/i.test(xml))fail('DTD and entity declarations are unsupported.');
  if(typeof Parser!=='function')fail('XML parser is unavailable.');
  const doc=new Parser().parseFromString(xml,'application/xml'),root=doc.documentElement;
- if(doc.querySelector('parsererror')||!root||root.tagName!=='Ableton')fail('Invalid Ableton XML.');
+ if(doc.querySelector('parsererror'))fail('Invalid Ableton XML.');
+ if(doc.getElementsByTagName('*').length>8192)fail('XML element count exceeds the supported limit.');
+ return readAnalogPresetElement(root);
+}
+
+// Both the WebView and the local importer provide a parsed, size-bounded element tree.
+export function readAnalogPresetElement(root){
+ if(!root||root.tagName!=='Ableton')fail('Invalid Ableton XML.');
  const devices=children(root);
  if(devices.length!==1||devices[0].tagName!=='UltraAnalog')fail('Expected exactly one UltraAnalog instrument.');
- if(doc.getElementsByTagName('*').length>8192)fail('XML element count exceeds the supported limit.');
  const values=new Map();
  function visit(scope,prefix=''){
   const scopes=new Set();

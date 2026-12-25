@@ -4,6 +4,13 @@
 #include <cmath>
 
 namespace ultra {
+inline bool live_device_valid_value(const LiveDeviceProfile& profile,unsigned index,float value)noexcept{
+ if(index>=profile.parameter_count)return false;
+ const auto& descriptor=profile.descriptors[index];
+ if(index==profile.reserved_parameter)return !descriptor.initialized&&value==0&&!std::signbit(value);
+ return descriptor.initialized&&std::isfinite(value)&&value>=descriptor.minimum&&value<=descriptor.maximum&&
+        (descriptor.type!=3||std::trunc(value)==value);
+}
 // Pure source proof shared by preparation and prospective note validation.
 // A path is an opaque local locator here; only construction verifies its image.
 inline bool validate_live_device_sources(const UltraCanvasGraph& graph,
@@ -25,10 +32,8 @@ inline bool validate_live_device_sources(const UltraCanvasGraph& graph,
   for(unsigned n=0;n<graph.node_count;++n)found|=graph.nodes[n].id==s.node&&graph.nodes[n].kind==68;
   if(!found)return fail("Live device source references a missing instrument node.");
   for(unsigned prior=0;prior<i;++prior)if(sources[prior].node==s.node)return fail("Duplicate Live device source node.");
-  for(unsigned p=0;p<profile->parameter_count;++p){
-   const auto& d=profile->descriptors[p];const auto value=s.values[p];
-   if(!d.initialized||!std::isfinite(value)||value<d.minimum||value>d.maximum||(d.type==3&&std::trunc(value)!=value))return fail("Live device source state is outside the qualified parameter range.");
-  }
+  for(unsigned p=0;p<profile->parameter_count;++p)
+   if(!live_device_valid_value(*profile,p,s.values[p]))return fail("Live device source state is outside the qualified parameter range.");
  }
  error=nullptr;return true;
 }

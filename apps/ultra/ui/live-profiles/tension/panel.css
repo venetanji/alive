@@ -1,0 +1,8 @@
+.alive-tension-panel {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+  align-content: start;
+  width: min(100%, 396px);
+  gap: 8px;
+}

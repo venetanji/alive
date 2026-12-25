@@ -24,7 +24,7 @@ export function createMidiPreview({invoke,onError=()=>{}}){
   return{
     configure(value){if(key(value)!==key(scope)||!value.available)release();scope=value;},
     enabled(value){if(value===undefined)return on;on=!!value;if(!on)release();return on;},
-    note({pitch,velocity=100}){if(disposed||!on||!scope?.available||!invoke||!Number.isInteger(pitch)||pitch<0||pitch>127)return;desired={...scope,pitch,velocity};delete desired.available;void pump();},
+    note({pitch,velocity=100},{keyboard=false}={}){if(disposed||(!on&&!keyboard)||!scope?.available||!invoke||!Number.isInteger(pitch)||pitch<0||pitch>127)return;desired={...scope,pitch,velocity};delete desired.available;void pump();},
     release,
     dispose(){disposed=true;on=false;release();}
   };

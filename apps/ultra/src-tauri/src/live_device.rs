@@ -1,14 +1,16 @@
 //! Qualified installed-device source state and the ordinary Ultra host boundary.
 use crate::{canvas, Audio};
 use serde::Serialize;
-use crate::canvas::live_device::{Source, PROFILE, PARAMETER_COUNT};
+use crate::canvas::live_device::{profile, Source};
+#[cfg(test)]
+use crate::canvas::live_device::{PROFILE, PARAMETER_COUNT};
 use std::{ffi::{c_char, CStr, CString}, io::Read, path::{Path, PathBuf}};
 
 pub(crate) mod document_batch;
 pub(crate) mod source_trace;
 
 #[repr(C)]
-struct NativeSource {
+pub(crate) struct NativeSource {
     node: u32, profile_version: u32, parameter_count: u32, reserved: u32,
     profile: *const c_char, dll_path: *const c_char, values: *const f32,
 }
@@ -31,6 +33,11 @@ extern "C" {
         sources: *const NativeSource, count: u32, error: *mut c_char, capacity: usize) -> i32;
     fn ultra_canvas_live_devices_set_states_document(document: u32, revision: u64,
         updates: *const NativeStateUpdate, count: u32, error: *mut c_char, capacity: usize) -> i32;
+    fn alive_session_stage_native_state_v1(preparation: u64, document: u32, revision: u64,
+        update: *const NativeStateUpdate, error: *mut c_char, capacity: usize) -> i32;
+    fn alive_session_stage_native_preview_v1(preparation: u64, document: u32, revision: u64,
+        update: *const NativeStateUpdate, error: *mut c_char, capacity: usize) -> i32;
+    fn alive_session_finish_native_state_v1(preparation: u64, document: u32, revision: u64, cancel: i32) -> i32;
     fn ultra_canvas_live_device_parameters_document(document: u32, revision: u64, node: u32,
         states: *mut NativeParameter, capacity: u32) -> u32;
     fn ultra_canvas_live_devices_count_document(document: u32) -> u32;
@@ -48,23 +55,25 @@ fn native_result(operation: impl FnOnce(*mut c_char, usize) -> i32) -> Result<()
 pub(crate) fn count(document: u32) -> u32 { unsafe { ultra_canvas_live_devices_count_document(document) } }
 
 struct SourceRows<'a> {
-    _profile: CString,
-    _path: CString,
+    _identities: Vec<(CString, CString)>,
     rows: Vec<NativeSource>,
     _sources: std::marker::PhantomData<&'a [Source]>,
 }
 impl<'a> SourceRows<'a> {
     fn new(sources: &'a [Source]) -> Result<Self, String> {
-        let profile = CString::new(PROFILE).unwrap();
-        let path = if sources.is_empty() { CString::new("").unwrap() } else {
-            CString::new(resource_directory()?.join("Devices/Pc/Analog_64.dll").as_os_str().as_encoded_bytes())
-                .map_err(|_| "Invalid installed Live Resources path")?
-        };
-        let rows = sources.iter().map(|source| NativeSource {
-            node: source.node, profile_version: source.state.version, parameter_count: source.state.values.len() as u32,
-            reserved: 0, profile: profile.as_ptr(), dll_path: path.as_ptr(), values: source.state.values.as_ptr(),
-        }).collect();
-        Ok(Self { _profile: profile, _path: path, rows, _sources: std::marker::PhantomData })
+        let mut identities = Vec::with_capacity(sources.len());
+        let mut rows = Vec::with_capacity(sources.len());
+        for source in sources {
+            let descriptor = profile(&source.state.profile)?;
+            let id = CString::new(descriptor.id).unwrap();
+            let path = resource_directory()?.join("Devices/Pc").join(descriptor.dll_file);
+            let path = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| "Invalid installed Live Resources path")?;
+            rows.push(NativeSource { node: source.node, profile_version: source.state.version,
+                parameter_count: source.state.values.len() as u32, reserved: 0, profile: id.as_ptr(),
+                dll_path: path.as_ptr(), values: source.state.values.as_ptr() });
+            identities.push((id,path));
+        }
+        Ok(Self { _identities: identities, rows, _sources: std::marker::PhantomData })
     }
 }
 
@@ -82,6 +91,36 @@ pub(crate) fn publish(document: u32, revision: u64, sources: &[Source]) -> Resul
     native_result(|error, capacity| unsafe {
         ultra_canvas_live_devices_set_states_document(document, revision, rows.as_ptr(), rows.len() as u32, error, capacity)
     })
+}
+
+// The caller holds the session control lock. The renderer owns the staged update
+// from the moment it claims it until the applied or refused receipt is available.
+pub(crate) fn commit_hosted_state(preparation: u64, document: u32, revision: u64, source: &Source) -> Result<(), String> {
+    apply_hosted_state(preparation, document, revision, source, false)
+}
+pub(crate) fn preview_hosted_state(preparation: u64, document: u32, revision: u64, source: &Source) -> Result<(), String> {
+    apply_hosted_state(preparation, document, revision, source, true)
+}
+fn apply_hosted_state(preparation: u64, document: u32, revision: u64, source: &Source, transient: bool) -> Result<(), String> {
+    use std::time::{Duration, Instant};
+    let update = NativeStateUpdate { node: source.node,
+        parameter_count: source.state.values.len() as u32, values: source.state.values.as_ptr() };
+    let stage = if transient { alive_session_stage_native_preview_v1 } else { alive_session_stage_native_state_v1 };
+    native_result(|error, capacity| unsafe {
+        stage(preparation, document, revision, &update, error, capacity)
+    })?;
+    let deadline = Instant::now() + Duration::from_millis(250);
+    loop {
+        let cancel = i32::from(Instant::now() >= deadline);
+        match unsafe { alive_session_finish_native_state_v1(preparation, document, revision, cancel) } {
+            0 => std::thread::sleep(Duration::from_millis(1)),
+            1 => return Ok(()),
+            -1 => return Err("The instrument refused the update. The previous state is still active.".into()),
+            -2 => return Err("Audio did not claim the instrument update. Try again.".into()),
+            -4 => return Err("The instrument could not restore the previous DSP state. Restart audio to use the saved state.".into()),
+            _ => return Err("The Alive native instrument is no longer available.".into()),
+        }
+    }
 }
 
 pub(crate) fn resource_directory() -> Result<PathBuf, String> {
@@ -136,17 +175,25 @@ impl From<NativeParameter> for Parameter {
 #[derive(Serialize)]
 pub(crate) struct Parameters { generation: String, parameters: Vec<Parameter> }
 
+pub(crate) fn read_parameters(document: u32, revision: u64, node: u32, expected_count: usize) -> Result<Parameters, String> {
+    let mut rows = vec![NativeParameter::default(); expected_count];
+    let count = unsafe {
+        ultra_canvas_live_device_parameters_document(document, revision, node, rows.as_mut_ptr(), rows.len() as u32)
+    };
+    if count as usize != expected_count {
+        return Err("Native live.device~ parameter snapshot is unavailable or stale".into());
+    }
+    let parameters = rows.into_iter().filter(|p| p.descriptor.initialized != 0).map(Parameter::from).collect();
+    Ok(Parameters { generation: revision.to_string(), parameters })
+}
+
 #[tauri::command]
 pub(crate) fn live_device_parameters(window: tauri::WebviewWindow,
     documents: tauri::State<crate::document_windows::Documents>, state: tauri::State<Audio>,
     revision: u64, node: u32) -> Result<Parameters, String> {
     let (document, result) = crate::with_canvas(&window, &documents, &state, |document, control| {
-        control.live_source(revision, node)?;
-        let mut rows = vec![NativeParameter::default(); PARAMETER_COUNT];
-        let count = unsafe { ultra_canvas_live_device_parameters_document(document, revision, node, rows.as_mut_ptr(), rows.len() as u32) };
-        if count as usize != PARAMETER_COUNT { return Err("Native live.device~ parameter snapshot is unavailable or stale".into()); }
-        let parameters = rows.into_iter().filter(|p| p.descriptor.initialized != 0).map(Parameter::from).collect();
-        Ok((document, Parameters { generation: revision.to_string(), parameters }))
+        let source = control.live_source(revision, node)?;
+        Ok((document, read_parameters(document, revision, node, source.state.values.len())?))
     })?;
     source_trace::emit(Some((document, revision, node)), || serde_json::json!({
         "event":"host_cached_catalog", "owner":document, "runtime_revision":revision.to_string(),

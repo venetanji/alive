@@ -319,7 +319,7 @@ pub(super) fn validate(document: &Value) -> Result<(), String> {
             .ok_or("Presentation: invalid installed source parameters")?;
         // Source parsing validates the complete identity and raw values before narrowing.
         let source = super::live_device::Source::parse(id as u32, params)?;
-        profiles.insert(id, ("Analog".into(), source.state.profile));
+        profiles.insert(id, (super::live_device::profile(&source.state.profile)?.name.into(), source.state.profile));
     }
     validate_with_profiles(document, &profiles)
 }
@@ -329,6 +329,7 @@ pub(super) fn validate(document: &Value) -> Result<(), String> {
 pub(super) fn project(
     document: &Value,
     bindings: &[super::device::HostParameter],
+    note_input: Option<&super::device::HostNoteInput>,
 ) -> Result<Value, String> {
     validate(document)?;
     let mut surface = document["presentation"].clone();
@@ -337,6 +338,22 @@ pub(super) fn project(
     }
     let mut nodes = HashMap::new();
     collect(document, &mut nodes)?;
+    let native_source = match note_input {
+        Some(super::device::HostNoteInput::NativeInstrument { node, profile, .. }) => {
+            Some((*node as u64, profile.as_str()))
+        }
+        _ => None,
+    };
+    if let Some((node, profile)) = native_source {
+        if surface["items"].as_array().is_some_and(Vec::is_empty) {
+            surface["size"] = json!({"width":1100,"height":240});
+            surface["items"] = json!([{
+                "id":"native-instrument-panel", "kind":"livePanel", "included":true, "visible":true,
+                "target":{"node":node,"profile":profile}, "style":{"accent":"default"},
+                "rect":{"x":0,"y":0,"width":1100,"height":240}
+            }]);
+        }
+    }
     for item in surface["items"].as_array_mut().unwrap() {
         let target = &item["target"];
         let required = item["included"] == true;
@@ -373,7 +390,7 @@ pub(super) fn project(
                 item["resolved"] = json!({"kind":"event","supported":false});
             }
             _ => {
-                if required {
+                if required && native_source != target["profile"].as_str().map(|profile| (node_id, profile)) {
                     return Err("Unsupported Alive presentation capability: livePanel".into());
                 }
             }

@@ -35,9 +35,17 @@ pub fn current_serial()->u64 { SERIALS.lock().unwrap().0 }
 pub fn set_serial_for_test(value:u64) { SERIALS.lock().unwrap().0=value; }
 #[cfg(test)]
 pub fn fresh_process(test_name:&str)->bool {
+    fresh_process_with_args(test_name, &[])
+}
+#[cfg(test)]
+pub fn fresh_ignored_process(test_name: &str) -> bool {
+    fresh_process_with_args(test_name, &["--ignored"])
+}
+#[cfg(test)]
+fn fresh_process_with_args(test_name: &str, args: &[&str]) -> bool {
     if std::env::var_os("ALIVE_MASTER_TEST_CHILD").is_some(){return false;}
     let output=std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact",test_name,"--nocapture"])
-        .env("ALIVE_MASTER_TEST_CHILD","1").output().unwrap();
+        .args(args).env("ALIVE_MASTER_TEST_CHILD","1").output().unwrap();
     let stdout=String::from_utf8_lossy(&output.stdout);
     let stderr=String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success()&&stdout.contains("running 1 test")&&stdout.contains("1 passed;"),"native fixture did not run and pass its exact test {test_name}:\n{stdout}\n{stderr}");

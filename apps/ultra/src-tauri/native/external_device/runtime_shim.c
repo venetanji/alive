@@ -12,6 +12,7 @@
 #include <time.h>
 #include <stdarg.h>
 #include <errno.h>
+#include <limits.h>
 
 #define MS __attribute__((ms_abi))
 #include <setjmp.h>
@@ -290,6 +291,15 @@ int ultra_shim_parameter(void *context,void *pointer,void *instance,int64_t inde
  if(setjmp(boundary)){uselocale(previous);return 0;}
  ((Fn)pointer)(instance,index,value);uselocale(previous);return 1;
 }
+static double MS s_atan(double value){return atan(value);}
+static uint64_t MS s_div(int numerator,int denominator){
+ if(!denominator||(numerator==INT_MIN&&denominator==-1)){
+  ultra_shim_fail("DLL integer division is outside its valid range");return 0;
+ }
+ const div_t result=div(numerator,denominator);
+ // The Microsoft x64 ABI returns the two 32-bit div_t fields in one register.
+ return (uint32_t)result.quot|((uint64_t)(uint32_t)result.rem<<32);
+}
 void *ultra_shim_resolve(const char *name){
  if(!strcmp(name,"malloc"))return (void *)&s_malloc;
  if(!strcmp(name,"calloc"))return (void *)&s_calloc;
@@ -321,6 +331,8 @@ void *ultra_shim_resolve(const char *name){
  if(!strcmp(name,"srand"))return (void *)&s_srand;
  if(!strcmp(name,"log10"))return (void *)&s_log10;
  if(!strcmp(name,"tan"))return (void *)&s_tan;
+ if(!strcmp(name,"atan"))return (void *)&s_atan;
+ if(!strcmp(name,"div"))return (void *)&s_div;
  if(!strcmp(name,"frexp"))return (void *)&s_frexp;
  if(!strcmp(name,"__pctype_func"))return (void *)&s___pctype_func;
  if(!strcmp(name,"_create_locale"))return (void *)&s__create_locale;

@@ -1848,7 +1848,7 @@ fn native_panel_keeps_authored_subtree_identity_and_presentation_limits() {
 }
 
 #[test]
-fn native_panel_keeps_alive_projection_refusal_and_unmounted_capabilities_unresolved() {
+fn native_panel_preserves_authored_visibility_and_supplies_the_default_surface() {
     let panel = native_panel_source();
     let mut source = native_note_device_patch();
     source["nodes"][0]["params"] = panel["nodes"][0]["params"].clone();
@@ -1856,8 +1856,9 @@ fn native_panel_keeps_alive_projection_refusal_and_unmounted_capabilities_unreso
     let prepared = prepare(source.clone()).expect("ordinary panel preparation is independent of Alive capability");
     for visible in [true, false] {
         source["presentation"]["items"][0]["visible"] = json!(visible);
-        assert!(device::host_manifest(&source, &prepared.native, &prepared.live_devices)
-            .unwrap_err().contains("Unsupported Alive presentation capability: livePanel"));
+        let manifest = device::host_manifest(&source, &prepared.native, &prepared.live_devices).unwrap();
+        assert_eq!(manifest.presentation["items"][0]["visible"], json!(visible));
+        assert_eq!(manifest.presentation["items"][0]["target"]["node"], 1);
     }
 
     source["presentation"]["items"][0]["included"] = json!(false);
@@ -1873,7 +1874,9 @@ fn native_panel_keeps_alive_projection_refusal_and_unmounted_capabilities_unreso
     nested["nodes"][0]["patcher"]["presentation"]["items"][0]["included"] = json!(true);
     let prepared = prepare(nested.clone()).expect("unmounted child panel remains valid authoring metadata");
     let manifest = device::host_manifest(&nested, &prepared.native, &prepared.live_devices).unwrap();
-    assert_eq!(manifest.presentation["items"], json!([]));
+    assert_eq!(manifest.presentation["items"].as_array().unwrap().len(), 1);
+    assert_eq!(manifest.presentation["items"][0]["id"], "native-instrument-panel");
+    assert_eq!(manifest.presentation["items"][0]["target"]["node"], 1);
     assert!(manifest.parameters.is_empty());
     assert!(manifest.note_input.unwrap().built_in_node().is_err());
 }

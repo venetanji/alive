@@ -38,3 +38,21 @@ test('project devices use the native resolved path rather than the saved relativ
   assert.equal(entries.find(e=>e.kind==='instrument').path,'/resolved/devices/synth.ultra');
   assert.equal(project.tracks[0].chain.instrument.path,'../../devices/synth.ultra');
 });
+
+test('a preset is searchable by instrument, category and name with its own stable identity',()=>{
+  const analog={id:'user:analog',name:'Analog',kind:'instrument',path:'/devices/Analog.ultra',presets:[
+    {name:'Pulse',category:'Bass'},{name:'Pulse',category:'Keys'}
+  ]};
+  const rows=browserEntries([analog],null);
+  assert.equal(new Set(rows.map(r=>r.id)).size,3);
+  assert.equal(rows[1].parentId,analog.id);
+  assert.deepEqual(filterEntries(rows,'analog keys pulse','instrument').map(r=>r.preset),[['Keys','Pulse']]);
+});
+
+test('applying an installed preset preserves the five instance fields omitted by Live',async()=>{
+  const {applyPresetState}=await import('./alive-analog-presets.mjs');
+  const state={profile:'live12-analog-v1',values:Array(203).fill(0)},preset={values:Array(203).fill(1)};
+  const result=applyPresetState(state,preset);
+  assert.deepEqual(result.values.flatMap((v,i)=>v?[]:[i]),[87,99,170,182,194]);
+  assert.equal(state.values[0],0);assert.equal(result.profile,state.profile);
+});

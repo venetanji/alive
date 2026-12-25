@@ -81,6 +81,131 @@ const panelPresentation={version:1,openOnLoad:false,size:{width:640,height:240},
   id:`native-${node}`,kind:'livePanel',target:{node,profile:'live12-analog-v1'},included:true,visible:true,
   rect:{x:index*300,y:0,width:300,height:240},style:{accent:'default'},
 }))};
+test('Alive exposes the complete Analog parameter and native pages and keeps edits on the owning instance',async()=>{
+  const state=panelSource(),calls=[];
+  state.values[194]=12.1;
+  const snapshot={generation:2,editRevision:3,state:{playing:0},
+    document:{tracks:[{chain:{kind:'midi',instrument:{instanceId:'analog',sourceSha256:'source',path:'Analog.ultra'}}}]},
+    deviceInstances:{analog:{manifest:{presentation:panelPresentation}}}};
+  const catalog=()=>({generation:'10',parameters:analogDescriptors.map(row=>({...row,value:Math.fround(state.values[row.index]),applied:Math.fround(state.values[row.index]),revision:1,applied_revision:1}))});
+  const host=createAlivePresentationHost({instanceId:'analog',getSnapshot:()=>snapshot,loadPanelResources:async()=>({identity:{},layout:{root:{className:'VoidView',properties:{},children:[],text:()=>''}}}),invoke:async(name,args)=>{
+    if(name==='alive_native_panel')return{state,catalog:catalog()};
+    calls.push(args);state.values=args.nextState.values;snapshot.editRevision++;return true;
+  }});
+  const {bindings}=await acquire(host);
+  assert.equal(bindings.parameters().length,175);
+  assert.equal(bindings.parameters('native').length,203);
+  const noise=bindings.resolveBinding({scope:['doc'],expression:'NoiseBalance'},{});
+  assert.equal(noise.getState().enabled,true);
+  const page=dom(),view=mountPresentation({...page,presentation:{...panelPresentation,items:panelPresentation.items.slice(0,1)},host,mode:'performance'});
+  await settle();
+  const tracking=all(page.root).find(element=>element.tagName==='BUTTON'&&element.textContent==='Enable key tracking');
+  assert.equal(tracking.hidden,false);
+  const beforeTracking=state.values.slice();
+  tracking.fire('click');await settle();
+  assert.equal(calls.length,1);
+  const expectedTracking=beforeTracking.slice();expectedTracking[35]=expectedTracking[118]=.5;
+  assert.deepEqual(state.values,expectedTracking);
+  assert.equal(tracking.hidden,true);
+  all(page.root).find(element=>element.tagName==='BUTTON'&&element.textContent==='Parameters').fire('click');
+  const gate=all(page.root).find(element=>element.tagName==='SELECT'&&element.getAttribute('aria-label')==='Unison voices');
+  assert.ok(gate);
+  gate.value='1';gate.fire('change');await settle();
+  assert.equal(state.values[6],2);
+  all(page.root).find(element=>element.tagName==='BUTTON'&&element.textContent==='Native values').fire('click');
+  const raw=all(page.root).find(element=>element.tagName==='INPUT'&&element.getAttribute('aria-label')==='Per-note pitch bend raw value');
+  assert.equal(raw.value,'12.1');
+  raw.value='20.5';raw.fire('input');raw.fire('change');await settle();
+  assert.equal(state.values[194],20.5);
+  assert.equal(state.values[6],2);
+  assert.ok(calls.every(call=>call.instanceId==='analog'&&call.node===7));
+  view.dispose();host.dispose();
+});
+test('Alive edits the hosted Analog source on commit and retains unedited native cells',async()=>{
+  const state=panelSource();state.values[194]=Math.fround(12.1);
+  const snapshot={generation:2,editRevision:3,state:{playing:0},
+    document:{tracks:[{chain:{kind:'midi',instrument:{instanceId:'analog',sourceSha256:'source',path:'Analog.ultra'}}}]},
+    deviceInstances:{analog:{manifest:{presentation:panelPresentation}}}};
+  const catalog={generation:'10',parameters:analogDescriptors.map(row=>({...row,value:state.values[row.index],applied:state.values[row.index],revision:1,applied_revision:1}))};
+  const calls=[];
+  const host=createAlivePresentationHost({instanceId:'analog',getSnapshot:()=>snapshot,loadPanelResources:async()=>({}),invoke:async(name,args)=>{
+    calls.push({name,args});
+    if(name==='alive_native_panel')return {state,catalog};
+    if(name==='alive_native_panel_preview')return 'lease-7';
+    return true;
+  }});
+  const panel=await acquire(host),binding=panel.bindings.resolveBinding({scope:['doc'],expression:'Volume'},{});
+  assert.equal(binding.getState().enabled,true);
+  const request={scope:host.scope,sourceNode:7,gestureId:host.beginSourceGesture(7),values:{Volume:.5}};
+  assert.equal((await host.writeBatch({...request,phase:'preview'})).phase,'preview');
+  assert.equal(calls.length,2);
+  assert.equal((await host.writeBatch({...request,phase:'commit'})).outcome,'accepted');
+  const next=structuredClone(state);next.values[2]=.5;
+  const args={generation:2,editRevision:3,instanceId:'analog',node:7,nextState:next};
+  assert.deepEqual(calls[1],{name:'alive_native_panel_preview',args:{...args,gestureToken:null}});
+  assert.deepEqual(calls[2],{name:'alive_native_panel_commit',args:{...args,gestureToken:'lease-7'}});
+  snapshot.state.playing=1;
+  assert.equal(binding.getState().enabled,true);
+  snapshot.midi={pending:true};
+  assert.equal(binding.getState().enabled,false);
+  assert.throws(()=>host.beginSourceGesture(7),/unavailable/);
+  host.dispose();
+});
+async function aliveAnalogGesture(invokeEdit){
+  const state=panelSource(),calls=[],snapshot={generation:2,editRevision:3,state:{playing:1},
+    document:{tracks:[{chain:{kind:'midi',instrument:{instanceId:'analog'}}}]},deviceInstances:{analog:{manifest:{presentation:panelPresentation}}}};
+  const catalog={generation:'10',parameters:analogDescriptors.map(row=>({...row,value:state.values[row.index],applied:state.values[row.index],revision:1,applied_revision:1}))};
+  const host=createAlivePresentationHost({instanceId:'analog',getSnapshot:()=>snapshot,loadPanelResources:async()=>({}),invoke:async(name,args)=>{
+    if(name==='alive_native_panel')return{state,catalog};
+    calls.push({name,args});return invokeEdit(name,args);
+  }});
+  const {bindings}=await acquire(host);
+  const request={scope:host.scope,sourceNode:7,gestureId:host.beginSourceGesture(7)};
+  return {host,bindings,snapshot,calls,request,write:(phase,value)=>host.writeBatch({...request,phase,values:value===undefined?{}:{Volume:value}})};
+}
+for(const end of ['commit','cancel','dispose','refresh'])test(`Alive waits for an outstanding Analog preview before ${end}`,async()=>{
+  const held=deferred(),h=await aliveAnalogGesture(name=>name==='alive_native_panel_preview'?held.promise:true);
+  const preview=h.write('preview',.75);await settle();
+  let terminal;
+  if(end==='dispose')h.bindings.disconnect();
+  else if(end==='refresh'){h.snapshot.editRevision++;h.host.publish();}
+  else terminal=h.write(end,end==='commit'?.5:undefined);
+  await settle();assert.deepEqual(h.calls.map(call=>call.name),['alive_native_panel_preview']);
+  held.resolve('pending-lease');await preview;await terminal;await settle();
+  assert.equal(h.calls.length,2);
+  assert.equal(h.calls[1].name,end==='commit'?'alive_native_panel_commit':'alive_native_panel_cancel');
+  assert.equal(h.calls[1].args.gestureToken,'pending-lease');
+  if(end==='commit')assert.equal(h.calls[1].args.nextState.values[2],.5);
+  h.host.dispose();
+});
+test('Alive renews a held Analog drag using its latest value and lease without a commit',async(t)=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const h=await aliveAnalogGesture((name,args)=>name==='alive_native_panel_preview'?args.gestureToken??'held-lease':true);
+  await h.write('preview',.25);
+  await h.write('preview',.75);
+  t.mock.timers.tick(1000);await settle();
+  assert.deepEqual(h.calls.map(({name,args})=>[name,args.gestureToken,args.nextState?.values[2]]),[
+    ['alive_native_panel_preview',null,.25],['alive_native_panel_preview','held-lease',.75],['alive_native_panel_preview','held-lease',.75],
+  ]);
+  await h.write('cancel');t.mock.timers.tick(3000);await settle();
+  assert.equal(h.calls.length,4);
+  h.host.dispose();
+});
+test('Alive cancels the last Analog lease after a rejected preview and refuses the queued commit',async()=>{
+  const held=deferred(),h=await aliveAnalogGesture((name,args)=>{
+    if(name!=='alive_native_panel_preview')return true;
+    return args.gestureToken?held.promise:'expired-lease';
+  });
+  await h.write('preview',.25);
+  const preview=h.write('preview',.5),commit=h.write('commit',.75);
+  const refusedPreview=assert.rejects(preview,/preview lease expired/),refusedCommit=assert.rejects(commit,/preview lease expired/);
+  await settle();held.reject(Error('preview lease expired'));
+  await Promise.all([refusedPreview,refusedCommit]);await settle();
+  assert.deepEqual(h.calls.map(({name,args})=>[name,args.gestureToken]),[
+    ['alive_native_panel_preview',null],['alive_native_panel_preview','expired-lease'],['alive_native_panel_cancel','expired-lease'],
+  ]);
+  h.host.dispose();
+});
 async function nativePanelSetup(){
   let runtimeRevision=10,authoringRevision=1,ownerLabel='owner',hook=null,ownerChanged=false;
   let patch={version:2,profile:'ultra-patcher-v2',presentation:structuredClone(panelPresentation),nodes:[7,8].map(id=>({id,type:'live_device',x:0,y:0,params:{device:'Analog',state:panelSource()}})),edges:[]};

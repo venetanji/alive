@@ -511,32 +511,50 @@ void prepare_chase(unsigned t, const AliveSessionTrackStateV3 *prospective = nul
           if (e.device == chain_member(t,i))
             chase.values[i][e.target] = e.value;
     }
-    if(mode_==Mode::Workspaces){
+    if(mode_==Mode::Workspaces&&chain.instrument!=None&&!drum_racks_[chain.instrument]){
       for(unsigned pitch=0;pitch<128;++pitch)if(held[pitch]&&chase.note_count<4)
         chase.notes[chase.note_count++]={ts.phase,t,ALIVE_SESSION_NOTE_ON,chain.instrument,pitch,double(held[pitch])};
     }
   }
 }
 void clear_track(CanvasWorkspace &workspace, unsigned t, bool chased) noexcept {
+  if (midi_native_owner() && midi_state_.preview_track == t)
+    midi_release_note(workspace);
   midi_clear_track(t);
   if (!chased)
     prepare_chase(t);
   auto &ts = state_.tracks[t];
   const auto &chain = config().tracks[t];
+  if(chain.instrument!=None&&drum_racks_[chain.instrument])drum_racks_[chain.instrument]->clear();
   cursors_[t] = chase_[t].cursor;
   for (unsigned i = 0; i <= chain.effect_count; ++i) {
     const unsigned d = chain_member(t,i);
     if(d==None)continue;
-    auto &runtime = workspace.runtime(config().devices[d].document);
-    runtime.reset(runtime.plan());
-    for (unsigned p = 0; p < config().devices[d].parameter_count; ++p) {
+    const auto &device = config().devices[d];
+    auto &runtime = workspace.runtime(device.document);
+    const auto &plan = runtime.plan();
+#ifdef ULTRA_EXTERNAL_DEVICE_EXPERIMENTAL
+    const int note_entry = plan.find(device.note_node);
+    const bool native_instrument = d == chain.instrument && note_entry >= 0 &&
+                                   plan.graph.nodes[note_entry].kind == ExternalInstrument;
+#else
+    constexpr bool native_instrument = false;
+#endif
+    if (native_instrument) {
+      // Keep the same DSP running so the queued note-offs reach it after Stop.
+      if (!runtime.musical_discontinuity())
+        continue;
+    } else {
+      runtime.reset(plan);
+    }
+    for (unsigned p = 0; p < device.parameter_count; ++p) {
       state_.devices[d].owned[p] = state_.playing && ts.active_clip != None &&
                                    bool(source(ts.active_clip).owned_masks[d] & (1u << p));
       parameter(workspace, d, p, chase_[t].values[i][p]);
     }
-    if (!state_.playing || ts.active_clip == None) {
+    if (!native_instrument && (!state_.playing || ts.active_clip == None)) {
       auto discard = [](alive::Event) { return true; };
-      workspace.stop(config().devices[d].document, 0, discard);
+      workspace.stop(device.document, 0, discard);
     }
   }
   clear_[t] = !state_.playing || ts.active_clip == None;
@@ -566,6 +584,8 @@ void cancel_pending(unsigned t, unsigned error) noexcept {
 }
 void terminate_v3(CanvasWorkspace &workspace, unsigned error, bool scheduled = false) noexcept {
   midi_release_note(workspace);
+  if (midi_native_track(midi_state_.preview_track))
+    midi_tail_ = 0;
   state_.playing = 0;
   unsigned mask = 0;
   for (unsigned t = 0; t < config().track_count; ++t) {
@@ -575,6 +595,9 @@ void terminate_v3(CanvasWorkspace &workspace, unsigned error, bool scheduled = f
   }
   if (!scheduled) {
     Cost cost{};
+    cost[0] = release_event_cost(mask);
+    if (cost[0])
+      scheduled_.charge(state_.absolute_frame, Cost{cost[0], 0, 0, 0, 0});
     for (unsigned t = 0; t < config().track_count; ++t)
       if (mask & (1u << t)) {
         cost[1] += midi_proof().reset[t][1];
@@ -623,6 +646,7 @@ bool configure_v3(const AliveSessionConfigV3 &c, CanvasWorkspace &workspace) noe
   launch_admitted_ = envelopes_v3(c, launch_prepared_, true);
   launch_active_ = false;
   mode_ = Mode::Clips;
+  drum_racks_ = {};
   last_preparation_ = c.preparation_revision;
   active_config_=&config_storage_;
   config() = {};
@@ -853,9 +877,14 @@ uint64_t release_event_cost(unsigned mask) const noexcept {
       events += midi_proof().reset[t][0];
   return events;
 }
+bool native_preview_transport_release() const noexcept {
+  return midi_native_owner() &&
+         ((!state_.playing && candidate_.playing) || (candidate_.clear_mask & (1u << midi_state_.preview_track)) ||
+          (candidate_.quantized && !midi_->banks[midi_bank_].preview_admitted));
+}
 Cost first_candidate_cost() const noexcept {
   Cost out{};
-  out[0] = release_event_cost(candidate_.clear_mask);
+  out[0] = release_event_cost(candidate_.clear_mask) + native_preview_transport_release();
   if (!candidate_.playing)
     return out;
   const bool global = mode_ != Mode::Workspaces && candidate_.position >= config().length_frames;
@@ -904,7 +933,7 @@ bool optional_admission() noexcept {
   using namespace clip_admission;
   const auto limits = policy(config().profile);
   Cost charge{};
-  bool releases = false;
+  bool releases = native_preview_transport_release();
   for (unsigned t = 0; t < config().track_count; ++t) {
     releases |= midi_proof().reset[t][0] != 0;
     if (candidate_.clear_mask & (1u << t))
@@ -1198,6 +1227,11 @@ void begin_v3(CanvasWorkspace &workspace, unsigned end, uint64_t stop) noexcept 
   }
   const bool accepted = resolved && (!candidate_.unscheduled || optional_admission());
   if (accepted) {
+    // Release Preview before a transport change replaces its notes or proof.
+    if (native_preview_transport_release()) {
+      midi_release_note(workspace);
+      midi_tail_ = 0;
+    }
     launch_active_ |= candidate_.quantized;
     for (unsigned t = 0; t < config().track_count; ++t)
       if (candidate_.old_status[t]) {

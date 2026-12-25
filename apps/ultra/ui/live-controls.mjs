@@ -83,25 +83,36 @@ export function decorateRange(input,{doc=input.ownerDocument,kind='dial',default
 
 export function decorateNumber(input){input.classList.add('live-value');return input;}
 
-export function createNumber(doc,{label,value=0,min,max,step='any',display,disabled=false,onChange=()=>{}}={}){
+export function createNumber(doc,{label,value=0,min,max,step='any',display,disabled=false,drag=false,onInput=()=>{},onChange=()=>{},onCancel=()=>{}}={}){
   const formatted=typeof display?.format==='function'&&typeof display?.parse==='function';
   const input=decorateNumber(make(doc,'input'));input.type=formatted?'text':'number';input.step=String(step);input.disabled=disabled;
   if(formatted){input.setAttribute('role','spinbutton');input.setAttribute('inputmode','decimal');}
   input.setAttribute('aria-label',label??'Value');if(min!==undefined)input.min=String(min);if(max!==undefined)input.max=String(max);
-  let accepted=Number(value),dirty=false;
+  let accepted=Number(value),dirty=false,pointer=null;
   const text=value=>formatted?display.format(value):String(value);
-  const paint=()=>{
-    if(!dirty)input.value=text(accepted);
+  const paint=(value=accepted)=>{
+    if(!dirty)input.value=text(value);
     if(formatted){
-      const physical=display.toDisplay?.(accepted)??accepted;
+      const physical=display.toDisplay?.(value)??value;
       if(Number.isFinite(physical))input.setAttribute('aria-valuenow',String(physical));else input.removeAttribute('aria-valuenow');
-      input.setAttribute('aria-valuetext',text(accepted));
+      input.setAttribute('aria-valuetext',text(value));
       for(const [name,value]of [['aria-valuemin',display.min],['aria-valuemax',display.max]])if(Number.isFinite(value))input.setAttribute(name,String(value));
     }
   };
-  const update=value=>{accepted=Number(value);paint();};
+  const update=value=>{if(pointer?.dragging)return;accepted=Number(value);paint();};
+  function finishDrag(cancel=false){
+    if(!pointer)return;
+    const {id,start,next,dragging}=pointer;pointer=null;
+    if(input.hasPointerCapture?.(id))input.releasePointerCapture(id);
+    input.classList.remove('is-adjusting');
+    if(!dragging)return;
+    if(cancel||next===start){accepted=start;paint();onCancel(start);return;}
+    if(onChange(next)===false){accepted=start;paint();onCancel(start);return;}
+    accepted=next;paint();
+  }
   function commit(){
     if(input.disabled)return false;
+    if(pointer?.dragging){finishDrag();return true;}
     if(!dirty)return true;
     let next;try{next=input.value.trim()===''?NaN:formatted?display.parse(input.value):Number(input.value);}catch{next=NaN;}
     if(!Number.isFinite(next)||(min!==undefined&&next<min)||(max!==undefined&&next>max)||!input.checkValidity()||step!=='any'&&Math.abs((next-(min??0))/Number(step)-Math.round((next-(min??0))/Number(step)))>1e-7){
@@ -112,10 +123,36 @@ export function createNumber(doc,{label,value=0,min,max,step='any',display,disab
     paint();return true;
   }
   const listeners=[],on=(type,handler)=>{input.addEventListener(type,handler);listeners.push(()=>input.removeEventListener(type,handler));};
+  if(drag&&Number.isFinite(min)&&Number.isFinite(max)&&max>min){
+    input.classList.add('live-scrub-value');
+    const span=max-min,quantum=step==='any'?0:Number(step);
+    on('pointerdown',event=>{
+      if(input.disabled||input.readOnly||event.button!==0||pointer||!Number.isFinite(accepted))return;
+      pointer={id:event.pointerId,x:event.clientX,y:event.clientY,start:accepted,raw:accepted,next:accepted,dragging:false};
+      input.setPointerCapture?.(event.pointerId);
+    });
+    on('pointermove',event=>{
+      if(pointer?.id!==event.pointerId)return;
+      if(input.disabled||input.readOnly){finishDrag(true);return;}
+      const delta=pointer.y-event.clientY;
+      if(!pointer.dragging){
+        if(Math.abs(event.clientX-pointer.x)>Math.max(3,Math.abs(delta))){finishDrag();return;}
+        if(Math.abs(delta)<3)return;
+        pointer.dragging=true;dirty=false;input.classList.add('is-adjusting');input.removeAttribute('aria-invalid');
+      }
+      event.preventDefault();
+      pointer.raw=clamp(pointer.raw+delta*span/(event.shiftKey?1600:160),min,max);pointer.y=event.clientY;
+      const next=tidy(clamp(quantum?min+Math.round((pointer.raw-min)/quantum)*quantum:pointer.raw,min,max));
+      if(pointer.next===next)return;
+      pointer.next=next;paint(next);onInput(next);
+    });
+    on('pointerup',event=>{if(pointer?.id===event.pointerId)finishDrag();});
+    for(const type of ['pointercancel','lostpointercapture'])on(type,event=>{if(pointer?.id===event.pointerId)finishDrag(true);});
+  }
   on('input',()=>{if(input.disabled)return;dirty=true;input.removeAttribute('aria-invalid');});
   on('change',commit);on('blur',commit);
   on('keydown',event=>{
-    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();dirty=false;paint();input.removeAttribute('aria-invalid');}
+    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();finishDrag(true);dirty=false;paint();input.removeAttribute('aria-invalid');}
     else if(event.key==='Enter'){event.preventDefault();commit();}
     else if(formatted&&!input.disabled&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&['ArrowUp','ArrowDown'].includes(event.key)){
       event.preventDefault();event.stopPropagation();if(!commit())return;
@@ -125,19 +162,23 @@ export function createNumber(doc,{label,value=0,min,max,step='any',display,disab
       if(next!==accepted){accepted=next;paint();onChange(next);}
     }
   });
-  const cancel=()=>{dirty=false;paint();input.removeAttribute('aria-invalid');};
-  input.commitDraft=commit;input.cancelDraft=cancel;input.hasDraft=()=>dirty;
+  const cancel=()=>{finishDrag(true);dirty=false;paint();input.removeAttribute('aria-invalid');};
+  const hasDraft=()=>dirty||!!pointer?.dragging;
+  input.commitDraft=commit;input.cancelDraft=cancel;input.hasDraft=hasDraft;
   paint();
-  return{element:input,input,update,commit,cancel,hasDraft:()=>dirty,setDisabled(value){input.disabled=!!value;},dispose(){for(const remove of listeners)remove();}};
+  return{element:input,input,update,commit,cancel,hasDraft,setDisabled(value){input.disabled=!!value;},dispose(){for(const remove of listeners)remove();pointer=null;}};
 }
 
-function createContinuous(doc,kind,{label,value=0,min=0,max=1,step='any',keyboardStep,unit='',display,defaultValue=value,disabled=false,onInput=()=>{},onChange=()=>{},onCancel=()=>{}}={}){
+function createContinuous(doc,kind,{label,value=0,min=0,max=1,step='any',keyboardStep,unit='',display,defaultValue=value,disabled=false,drag=false,onInput=()=>{},onChange=()=>{},onCancel=()=>{}}={}){
   const element=make(doc,'div',`live-control live-control-${kind}`),caption=make(doc,'span','live-label',label),input=make(doc,'input');
   if(display?.format)element.classList.add('live-control-formatted');
   element.setAttribute('role','group');element.setAttribute('aria-label',label);
   input.type='range';input.min=String(min);input.max=String(max);input.step=String(step);input.value=String(value);input.disabled=disabled;input.setAttribute('aria-label',label);
   const control=decorateRange(input,{doc,kind,defaultValue,step:keyboardStep,unit,formatValue:display?.format});
-  const number=createNumber(doc,{label:`${label} value`,value,min,max,step,display,disabled,onChange:value=>{const accepted=onChange(value);if(accepted===false)return false;input.value=String(value);control.update();return true;}});
+  const showValue=value=>{input.value=String(value);control.update();};
+  const number=createNumber(doc,{label:`${label} value`,value,min,max,step,display,disabled,drag,
+    onInput:value=>{showValue(value);onInput(value);},onCancel:value=>{showValue(value);onCancel(value);},
+    onChange:value=>{if(onChange(value)===false)return false;showValue(value);return true;}});
   const preview=()=>{number.update(input.value);onInput(Number(input.value));},change=()=>onChange(Number(input.value)),cancel=()=>{number.update(input.value);onCancel(Number(input.value));};
   input.addEventListener('input',preview);input.addEventListener('change',change);input.addEventListener('live-cancel',cancel);
   const readout=make(doc,'span','live-readout');readout.append(number.element);if(unit&&!display)readout.append(make(doc,'span','live-unit',unit));
@@ -160,7 +201,7 @@ export function createToggle(doc,{label,checked=false,disabled=false,onChange=()
 
 export function createMenu(doc,{label,options=[],value,disabled=false,onChange=()=>{}}={}){
   const element=make(doc,'label','live-menu'),caption=make(doc,'span','live-label',label),input=make(doc,'select');input.disabled=disabled;input.setAttribute('aria-label',label);
-  for(const option of options){const e=make(doc,'option','',option.label??option);e.value=String(option.value??option);input.append(e);}
+  for(const option of options){const e=make(doc,'option','',option.label??option);e.value=String(option.value??option);e.disabled=option.disabled===true;input.append(e);}
   if(value!==undefined)input.value=String(value);input.addEventListener('change',()=>onChange(input.value));element.append(caption,input);return{element,input,update(value){input.value=String(value);}};
 }
 

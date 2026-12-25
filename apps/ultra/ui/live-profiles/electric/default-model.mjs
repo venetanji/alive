@@ -20,8 +20,13 @@ export function parseElectricDefaultPresetXml(xml, {DOMParser: Parser = globalTh
   if (typeof Parser !== 'function') fail('XML parser is unavailable.');
   const document = new Parser().parseFromString(xml, 'application/xml');
   const root = document.documentElement;
-  if (!root || root.tagName !== 'Ableton' || document.getElementsByTagName('parsererror').length) fail('invalid Ableton XML.');
+  if (!root || document.getElementsByTagName('parsererror').length) fail('invalid Ableton XML.');
   if (document.getElementsByTagName('*').length > 8192) fail('XML element count exceeds the supported limit.');
+  return readElectricModelElement(root);
+}
+
+export function readElectricModelElement(root) {
+  if (root?.tagName !== 'Ableton') fail('invalid Ableton XML.');
   const devices = children(root);
   if (devices.length !== 1 || devices[0].tagName !== 'LoungeLizard') fail('expected exactly one LoungeLizard model.');
   const values = new Map();

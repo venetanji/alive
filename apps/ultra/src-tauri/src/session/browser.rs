@@ -58,6 +58,8 @@ pub struct Entry {
     pub kind: MusicalKind,
     pub path: Option<PathBuf>,
     pub profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset_profile: Option<String>,
     pub qualification: Qualification,
     pub availability: Availability,
     pub reason: Option<String>,

@@ -32,6 +32,14 @@ pub fn validate_descriptor(file: &AudioFileV4) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn drum_sample(path: &Path, sha256: &str) -> Result<Vec<f32>, String> {
+    let (file,samples)=decode(&read_bounded(path)?, &path.to_string_lossy())?;
+    if file.sample_rate!=48_000 || file.source_sha256!=sha256 {
+        return Err(format!("Expected the original 48 kHz Drum Rack sample at {}",path.display()));
+    }
+    Ok(samples)
+}
+
 pub fn inspect(path: &Path) -> Result<AudioFileV4, String> {
     decode(&read_bounded(path)?, &path.to_string_lossy()).map(|(file, _)| file)
 }

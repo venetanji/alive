@@ -51,9 +51,11 @@ inline const AliveSessionNoteInputV1& row(const AliveSessionNoteInputsV1& notes,
  for(unsigned i=0;i<notes.count;++i)if(notes.inputs[i].device==device)return notes.inputs[i];
  return notes.inputs[0]; // Only called after exact-cover metadata validation.
 }
-inline bool has_native(const AliveSessionNoteInputsV1& notes)noexcept{
- for(unsigned i=0;i<notes.count;++i)if(notes.inputs[i].kind==ALIVE_NOTE_NATIVE)return true;
- return false;
+inline unsigned native_devices(const AliveSessionNoteInputsV1& notes)noexcept{
+ unsigned mask=0;
+ for(unsigned i=0;i<notes.count;++i)
+  if(notes.inputs[i].kind==ALIVE_NOTE_NATIVE)mask|=1u<<notes.inputs[i].device;
+ return mask;
 }
 // The closed policy describes only one external instrument wired to stereo.
 // It is independent of adapter compilation and grants no measured admission.

@@ -33,9 +33,7 @@ struct LiveDeviceBank::State {
   bool fault=false; // Callback owner only, except under the quiescent fence.
   ~Instance(){ultra_external_device_close(device);}
   bool accepts(unsigned index,float v)const noexcept{
-   if(index>=profile->parameter_count)return false;
-   const auto& d=descriptors[index];
-   return d.initialized&&std::isfinite(v)&&v>=d.minimum&&v<=d.maximum&&(d.type!=3||std::trunc(v)==v);
+   return live_device_valid_value(*profile,index,v);
   }
   static bool note(void* raw,unsigned pitch,unsigned velocity,uint64_t)noexcept{
    auto& self=*static_cast<Instance*>(raw);if(self.fault)return false;
@@ -72,8 +70,13 @@ struct LiveDeviceBank::State {
  UltraCanvasGraph graph{};
  std::vector<std::unique_ptr<Instance>> instances;
  std::atomic<uint64_t> requested_epoch{0},applied_epoch{0};
+ enum HostedPhase { Idle, Staged, Applying, Applied, Refused, RestoreFailed };
+ std::atomic<unsigned> hosted_phase{Idle};
+ std::array<float,Parameters> hosted_values{};
+ bool hosted_transient=false, transient_active=false;
  bool fault=false; // Render owner only, except under the quiescent fence.
  Instance* find(unsigned node)const noexcept{for(const auto& i:instances)if(i->node==node)return i.get();return nullptr;}
+ bool apply_hosted_state()noexcept;
 };
 static_assert(std::atomic<uint64_t>::is_always_lock_free);
 LiveDeviceBank::LiveDeviceBank(std::unique_ptr<State> state):state_(std::move(state)){}
@@ -107,7 +110,8 @@ std::unique_ptr<LiveDeviceBank> LiveDeviceBank::prepare(const UltraCanvasGraph& 
    const auto& s=sources[i];auto& instance=next->instances[i];
    const auto& profile=*instance->profile;
    for(unsigned p=0;p<profile.parameter_count;++p){
-    require(ultra_external_device_set_parameter(instance->device,p,s.values[p]),"Cannot restore Live device source state.");
+    if(p!=profile.reserved_parameter)
+     require(ultra_external_device_set_parameter(instance->device,p,s.values[p]),"Cannot restore Live device source state.");
     instance->requested[p].store(command(s.values[p],1));instance->applied[p].store(command(s.values[p],1));
    }
   }
@@ -172,6 +176,70 @@ bool LiveDeviceBank::set_states(const UltraLiveDeviceStateUpdate* updates,unsign
  }
  state_->requested_epoch.fetch_add(1);if(error&&capacity)error[0]=0;return true;
 }
+bool LiveDeviceBank::stage_hosted_state(const UltraLiveDeviceStateUpdate& update,char* error,size_t capacity,bool transient)noexcept{
+ if(state_->hosted_phase.load()!=State::Idle)
+  return failure(error,capacity,"A native state update is already pending.");
+ const auto* instance=state_->instances.size()==1?state_->find(update.node):nullptr;
+ if(!instance||!update.values||update.parameter_count!=instance->profile->parameter_count)
+  return failure(error,capacity,"Native state update requires a complete owned source.");
+ for(unsigned p=0;p<update.parameter_count;++p)
+  if(!instance->accepts(p,update.values[p]))return failure(error,capacity,"Native state is outside the qualified range.");
+ std::copy_n(update.values,update.parameter_count,state_->hosted_values.begin());
+ state_->hosted_transient=transient;
+ state_->hosted_phase.store(State::Staged);
+ if(error&&capacity)error[0]=0;
+ return true;
+}
+int LiveDeviceBank::finish_hosted_state(bool cancel)noexcept{
+ unsigned phase=State::Staged;
+ if(cancel&&state_->hosted_phase.compare_exchange_strong(phase,State::Idle))return ULTRA_LIVE_STATE_CANCELLED;
+ switch(state_->hosted_phase.load()){
+ case State::Staged: case State::Applying:return ULTRA_LIVE_STATE_AWAITING;
+ case State::Applied:state_->hosted_phase.store(State::Idle);return ULTRA_LIVE_STATE_APPLIED;
+ case State::Refused:state_->hosted_phase.store(State::Idle);return ULTRA_LIVE_STATE_REFUSED;
+ case State::RestoreFailed:state_->hosted_phase.store(State::Idle);return ULTRA_LIVE_STATE_RESTORE_FAILED;
+ default:return ULTRA_LIVE_STATE_UNAVAILABLE;
+ }
+}
+bool LiveDeviceBank::State::apply_hosted_state()noexcept{
+ unsigned phase=Staged;
+ if(!hosted_phase.compare_exchange_strong(phase,Applying))return true;
+ auto& instance=*instances.front();
+ if(fault||instance.fault){hosted_phase.store(Refused);return false;}
+ const unsigned count=instance.profile->parameter_count;
+ std::array<unsigned,Parameters> changed{};
+ unsigned touched=0;
+ for(unsigned p=0;p<count;++p){
+  if(p==instance.profile->reserved_parameter)continue;
+  if(value(instance.applied[p].load())==hosted_values[p])continue;
+  changed[touched++]=p;
+  if(ultra_external_device_set_parameter(instance.device,p,hosted_values[p]))continue;
+  // A refused foreign write can still have changed the attempted slot.
+  bool restored=true;
+  while(touched){
+   const unsigned slot=changed[--touched];
+   if(!ultra_external_device_set_parameter(instance.device,slot,value(instance.applied[slot].load())))restored=false;
+  }
+  if(!restored)fault=true;
+  hosted_phase.store(restored?Refused:RestoreFailed);
+  return restored;
+ }
+ if(!hosted_transient)requested_epoch.fetch_add(1);
+ applied_epoch.fetch_add(1);
+ for(unsigned p=0;p<count;++p){
+  const auto requested=instance.requested[p].load();
+  auto version=uint32_t(requested>>32);
+  if(!hosted_transient&&value(requested)!=hosted_values[p]&&!++version)++version;
+  const auto cell=command(hosted_values[p],version);
+  if(!hosted_transient)instance.requested[p].store(cell);
+  instance.applied[p].store(cell);
+ }
+ applied_epoch.fetch_add(1);
+ if(!hosted_transient)requested_epoch.fetch_add(1);
+ transient_active=hosted_transient;
+ hosted_phase.store(Applied);
+ return true;
+}
 unsigned LiveDeviceBank::parameters(unsigned node,UltraLiveDeviceParameterState* states,unsigned capacity)const noexcept{
  const auto* instance=state_->find(node);if(!instance||!states||capacity<instance->profile->parameter_count)return 0;
  for(unsigned attempt=0;attempt<4;++attempt){
@@ -182,8 +250,10 @@ unsigned LiveDeviceBank::parameters(unsigned node,UltraLiveDeviceParameterState*
  return 0;
 }
 bool LiveDeviceBank::apply_pending()noexcept{
+ if(!state_->apply_hosted_state())return false;
  if(state_->fault)return false;
  for(const auto& i:state_->instances)if(i->fault)return false;
+ if(state_->transient_active)return true;
  std::array<std::array<uint64_t,Parameters>,Instances> cells{};
  const auto before=state_->requested_epoch.load();if(before&1)return true;
  bool changed=false;
@@ -191,7 +261,7 @@ bool LiveDeviceBank::apply_pending()noexcept{
  if(before!=state_->requested_epoch.load()||!changed)return true;
  state_->applied_epoch.fetch_add(1);
  for(unsigned n=0;n<state_->instances.size();++n)for(unsigned p=0;p<state_->instances[n]->profile->parameter_count;++p){auto& i=*state_->instances[n];
-  if(cells[n][p]!=i.applied[p].load()&&!ultra_external_device_set_parameter(i.device,p,value(cells[n][p]))){state_->fault=true;state_->applied_epoch.fetch_add(1);return false;}
+  if(p!=i.profile->reserved_parameter&&cells[n][p]!=i.applied[p].load()&&!ultra_external_device_set_parameter(i.device,p,value(cells[n][p]))){state_->fault=true;state_->applied_epoch.fetch_add(1);return false;}
  }
  for(unsigned n=0;n<state_->instances.size();++n)for(unsigned p=0;p<state_->instances[n]->profile->parameter_count;++p)state_->instances[n]->applied[p].store(cells[n][p]);
  state_->applied_epoch.fetch_add(1);return true;

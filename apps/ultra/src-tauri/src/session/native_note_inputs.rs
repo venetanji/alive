@@ -1,7 +1,7 @@
 //! Independently versioned, control-thread note capability ABI. Status 0 is OK.
 use super::{AudioBufferV4, ConfigV4};
-use crate::canvas::NativeGraph;
-use std::ffi::{c_char, c_void};
+pub use crate::live_device::document_batch::NativeDocument as NotePreparedDocumentV1;
+use std::ffi::c_char;
 
 pub const NOTE_INPUTS_V1: u32 = 1;
 pub const NOTE_NONE: u32 = 0;
@@ -95,17 +95,6 @@ impl Default for NoteLimitsV1 {
         }
     }
 }
-// Layout of existing UltraPreparedDocumentV1. Sources point at existing
-// UltraLiveDeviceSource rows; this declaration adds no ownership or ABI fields.
-#[repr(C)]
-pub struct NotePreparedDocumentV1 {
-    pub struct_bytes: u32,
-    pub document: u32,
-    pub graph: *const NativeGraph,
-    pub sources: *const c_void,
-    pub source_count: u32,
-    pub reserved: u32,
-}
 extern "C" {
     pub fn alive_session_note_limits_v1(profile: u32, limits: *mut NoteLimitsV1) -> i32;
     pub fn alive_session_validate_prepared_notes_v1(
@@ -146,18 +135,16 @@ mod tests {
         assert_eq!(offset_of!(NotePreparedDocumentV1, sources), 16);
     }
     #[test]
-    fn limits_report_closed_native_policy_with_explicit_status() {
+    fn native_note_limits_report_exact_policy_and_status() {
         let _guard = crate::tests::NATIVE_FFI_TEST_LOCK.lock().unwrap();
         let mut limits = NoteLimitsV1::default();
         assert_eq!(unsafe { alive_session_note_limits_v1(1, &mut limits) }, 0);
-        assert_eq!(
-            (
-                limits.features,
-                limits.max_native_roots,
-                limits.supported_native_features
-            ),
-            (0, 0, 0)
-        );
+        match limits.features {
+            0 => assert_eq!(limits.max_native_roots, 0),
+            NOTE_FEATURE_NATIVE_ADMITTED => assert_eq!(limits.max_native_roots, 2),
+            other => panic!("Unexpected note capability {other}"),
+        }
+        assert_eq!(limits.supported_native_features, 0);
         assert_eq!(
             (
                 limits.held_keys,
@@ -166,6 +153,8 @@ mod tests {
             ),
             (4, 16, 4)
         );
+        assert_eq!(unsafe { alive_session_note_limits_v1(2, &mut limits) }, 0);
+        assert_eq!((limits.features, limits.max_native_roots), (0, 0));
         assert_eq!(unsafe { alive_session_note_limits_v1(99, &mut limits) }, 2);
         limits.struct_bytes -= 1;
         assert_eq!(unsafe { alive_session_note_limits_v1(1, &mut limits) }, 1);

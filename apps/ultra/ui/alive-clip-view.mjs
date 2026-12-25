@@ -294,7 +294,9 @@ export function mountClipView({doc,win,svg:midiSvg,audioSvg,onImport=()=>{},onSt
       const transfer=(prefix,previous,next,fields)=>{if(previous!==null){const key=prefix+previous,retained=onStash(key,fields);if(retained.length)scopedIntents.set(key,new Map(retained.map(input=>[input,fieldIntents.get(input)])));}const key=prefix+next;onRecall(key);const intents=scopedIntents.get(key);if(intents){for(const [input,intent]of intents)fieldIntents.set(input,intent);scopedIntents.delete(key);}};
       if(value.scope!==scope){
         transfer('source:',scope,value.scope,Object.values(stretchInputs));
-        scope=value.scope;viewport=initialViewport(value.notes,value.kind==='audio'?Math.ceil(value.length/4)*4+4:value.length);waveformZoom=1;
+        scope=value.scope;viewport=initialViewport(value.notes,value.kind==='audio'?Math.ceil(value.length/4)*4+4:value.length);
+        if(!value.notes.length&&value.drumPads?.length)viewport.pitchTop=Math.min(...value.drumPads.map(p=>p.note))+7;
+        waveformZoom=1;
         if(stretchGroup.open)onRestore(stretchGroup);
       }
       if(value.regionScope!==regionScope){transfer('region:',regionScope,value.regionScope,Object.values(regionInputs));regionScope=value.regionScope;if(regionGroup.open)onRestore(regionGroup);}

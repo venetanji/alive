@@ -1,7 +1,8 @@
 import {mountPresentation} from './canvas-presentation-view.mjs';
-import {createAlivePresentationHost} from './canvas-presentation-hosts.mjs';
+import {createAlivePresentationHost,createPanelResourceLoader} from './canvas-presentation-hosts.mjs';
 import {point,beatAt,beatX,pitchAt,transformNote,velocityEdit,addNote,keyEdit,timeSelection,loopSelection,transformRegion} from './alive-piano.mjs';
 import {mountClipView} from './alive-clip-view.mjs';
+import {nativeInput,applyPresetState,createAnalogLibrary,mountAnalogPresetPicker} from './alive-analog-presets.mjs';
 import {mountBrowser,deviceAdmissionReason} from './alive-browser.mjs';
 import {mountDeviceDrop} from './alive-device-drop.mjs';
 import {mountDeviceOverview} from './alive-device-overview.mjs';
@@ -13,10 +14,15 @@ import {mountCommandMenus,shortcutCommand} from './alive-commands.mjs';
 import {workspaceMusicEdit} from './alive-workspace-edits.mjs';
 import {mountTimeline,placementError} from './alive-timeline.mjs';
 import {createMasterProducer,nativeInteger as masterInteger} from './alive-master.mjs';
+import {mountInstrumentPanel} from './alive-instrument-panel.mjs';
+import {mountElectricPanel,applyAliveElectricEdit} from './live-profiles/electric/panel.mjs';
+import {mountTensionPanel,applyAliveTensionEdit} from './live-profiles/tension/panel.mjs';
+import {mountDrumRack} from './alive-drum-rack.mjs';
 import {createMidiPreview} from './alive-midi-preview.mjs';
 
 export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke=win?.__TAURI__?.core?.invoke}={}){
   const $=id=>doc.getElementById(id),make=(tag,cls,text)=>{const e=doc.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
+  const loadPanelResources=createPanelResourceLoader(invoke);
   const model=createAliveModel();let selected=0,selectedInstance=null,chainKey='',queue=Promise.resolve(),disposed=false,trackKey='',musicKey='',parameterKey='',laneKey='';
   let clipTimeSelection=null,regionPreview=null,stretchPreview=null,clipSelectionScope='',timeline,clipView,sourceSelection=null,activeEditSource=null;
   const workspace=mountWorkspace({doc,win,onNavigate:()=>{timeline?.cancel();timeline?.render();}});
@@ -60,8 +66,9 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
   }
   function commitFocused(){if(doc.activeElement?.matches('input'))doc.activeElement.blur();}
   const guard=work=>(...args)=>{try{Promise.resolve(work(...args)).catch(error=>notice(error,true));}catch(error){notice(error,true);}};
-  const deviceDrop=mountDeviceDrop({doc,win,scope:()=>{const snapshot=model.snapshot();return snapshot?{generation:snapshot.generation,editRevision:snapshot.editRevision,playing:!!snapshot.state.playing,pending:snapshot.midi.pending,deviceCount:model.document().tracks.reduce((n,t)=>n+actualDevices(t).length,0),maxDevices:snapshot.capabilities.maxDevices}:null;},track:id=>model.document()?.tracks.find(t=>t.id===id),onDrop:loadBrowserEntry,onError:error=>notice(error,true)});
-  const browser=mountBrowser({doc,root:$('browser-library'),onNavigate:workspace.preserveFocused,onLoad:loadBrowserEntry,onSource:openBrowserSource,onDeviceDrag:deviceDrop.start,onDragEnd:deviceDrop.cancel,onCatalog:request=>invoke?invoke('alive_browser_catalog',{request}):Promise.reject('Open the native Alive app to browse the device library')});
+  const analogLibrary=createAnalogLibrary(invoke);
+  const deviceDrop=mountDeviceDrop({doc,win,scope:()=>{const snapshot=model.snapshot();return snapshot?{generation:snapshot.generation,editRevision:snapshot.editRevision,playing:!!snapshot.state.playing,pending:snapshot.midi.pending,deviceCount:model.document().tracks.reduce((n,t)=>n+actualDevices(t).length,0),maxDevices:snapshot.capabilities.maxDevices}:null;},track:id=>model.document()?.tracks.find(t=>t.id===id),canApplyPreset:(track,entry)=>entry.presetProfile===nativeInput(instanceView(instrumentOf(track)?.instanceId)?.manifest)?.profile,onDrop:loadBrowserEntry,onError:error=>notice(error,true)});
+  const browser=mountBrowser({doc,root:$('browser-library'),onNavigate:workspace.preserveFocused,onLoad:loadBrowserEntry,onSource:openBrowserSource,onDeviceDrag:deviceDrop.start,onDragEnd:deviceDrop.cancel,onCatalog:request=>invoke?analogLibrary.page(request):Promise.reject('Open the native Alive app to browse the device library')});
   const bind=(id,label,fn)=>{$(id).setAttribute('aria-label',label);$(id).addEventListener('click',guard(fn));};
   function numeric(label,value,{min,max,step='any'}={},change){
     const input=make('input');input.type='number';input.value=String(value);input.setAttribute('aria-label',label);
@@ -219,11 +226,18 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
     try{const snapshot=await invoke('alive_current');refreshError='';renderNotice();return snapshot;}
     catch(error){refreshError=String(error);renderNotice();throw error;}
   }
+  function revealNativeInstrument(){
+    const snapshot=model.snapshot(),track=model.document()?.tracks[selected];
+    const instance=track&&instrumentOf(track);
+    const device=snapshot?.deviceInstances[instance?.instanceId]?.manifest;
+    if(device?.drumRack||device?.noteInput?.kind==='nativeInstrument')workspace.openDevices();
+  }
   async function refresh(){
     const snapshot=await current();
     if(gesture&&(snapshot.generation!==gesture.generation||snapshot.editRevision!==gesture.revision)){cancelGesture();selectedNote=null;musicKey='';}
     const before=model.snapshot();adoptSnapshot(snapshot);
     invalidateScope(before);
+    if(!before)revealNativeInstrument();
     render();return snapshot;
   }
   function file(action){
@@ -234,7 +248,7 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
     try{result=await command('alive_file',{action});}catch(error){failure=error;failed=true;}
     // Reconcile inner accepted boundaries even when the outer file action fails.
     try{snapshot=await current();}catch{}
-    if(snapshot){applySnapshot(snapshot);if(result){trackKey=musicKey=parameterKey='';selectedNote=null;}render();}
+    if(snapshot){applySnapshot(snapshot);if(result){trackKey=musicKey=parameterKey='';selectedNote=null;if(action==='open')revealNativeInstrument();}render();}
     if(failed)throw failure;
     if(result)notice(action.startsWith('save')?'Session saved.':'Session ready.');
   });}
@@ -253,10 +267,14 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
       else notice(action==='start'?'Transport playing.':action==='stop'?'Transport stop requested.':'Transport seek queued.');
     });
   }
+  function drumPads(){
+    const id=instrumentOf(model.document().tracks[selected])?.instanceId;
+    return instanceView(id)?.manifest?.drumRack?.pads;
+  }
   function paintClip(notes,length){
     const original=sourceOf(),source=stretchPreview===null?original:{...original,sourceTempo:stretchPreview},ratio=stretchPreview===null?1:stretchPreview/original.sourceTempo,occurrence=editorOccurrence();
     const region=regionPreview??(occurrence?.region?{...occurrence.region,...Object.fromEntries(['start','end','loopStart','loopEnd'].map(k=>[k,occurrence.region[k]*ratio]))}:null);
-    pianoGeometry=clipView.render({notes,color:model.document().tracks[selected].color,length:length*ratio,selectedNote,kind:source?.kind??model.document().tracks[selected].chain.kind,source,canImport:!source&&!sourceSelection,waveformPeaks:model.snapshot()?.preparedWorkspaces.sources.find(s=>s.sourceId===source?.id)?.waveformPeaks,region,timeSelection:clipTimeSelection,scope:JSON.stringify([generation(),source?.id]),regionScope:JSON.stringify([generation(),model.document().tracks[selected].id,source?.id,sourceSelection?.occurrence??{kind:'slot',slotId:selectedClip()?.id}]),revision:model.snapshot()?.editRevision,frozenGeometry:gesture?.geometry});
+    pianoGeometry=clipView.render({notes,drumPads:drumPads(),color:model.document().tracks[selected].color,length:length*ratio,selectedNote,kind:source?.kind??model.document().tracks[selected].chain.kind,source,canImport:!source&&!sourceSelection,waveformPeaks:model.snapshot()?.preparedWorkspaces.sources.find(s=>s.sourceId===source?.id)?.waveformPeaks,region,timeSelection:clipTimeSelection,scope:JSON.stringify([generation(),source?.id]),regionScope:JSON.stringify([generation(),model.document().tracks[selected].id,source?.id,sourceSelection?.occurrence??{kind:'slot',slotId:selectedClip()?.id}]),revision:model.snapshot()?.editRevision,frozenGeometry:gesture?.geometry});
   }
   let clipControlsKey='',clipControlsScope='',slotViews=[],sceneViews=[];
   function sceneText(result,snapshot){
@@ -522,6 +540,15 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
       if(restore){const view=chainViews.find(item=>item.reference.instanceId===instanceId),opposite=direction==='later'?'earlier':'later',button=view?.actions.find(item=>item.button.getAttribute('aria-label')?.endsWith(' '+opposite))?.button;(button&&!button.disabled?button:view?.choose)?.focus();}
       notice('Device chain updated.');});
   }
+  async function applyAnalogPreset(instanceId,node,preset,intent){
+    if(generation()!==intent.generation||model.snapshot().editRevision!==intent.editRevision)
+      throw Error('The instrument instance changed. Select the preset again.');
+    if(model.snapshot().midi.pending)throw Error('Wait for the musical edit to finish before changing preset.');
+    const {state}=await invoke('alive_native_panel',{generation:intent.generation,instanceId,node});
+    const changed=await invoke('alive_native_panel_commit',{...intent,instanceId,node,nextState:applyPresetState(state,preset)});
+    if(changed)await refresh();
+    notice(`${preset.name} loaded.`);
+  }
   function loadBrowserEntry(entry,destination=null){
     const intent=destination?.intent??{generation:generation(),editRevision:model.snapshot()?.editRevision},trackId=destination?.trackId??model.document().tracks[selected].id,token=selectionToken;
     cancelGesture();releaseAudition();
@@ -529,6 +556,12 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
       const unavailable=deviceAdmissionReason(entry);if(unavailable)throw Error(unavailable);
       if(generation()!==intent.generation||(model.snapshot()?.editRevision)!==intent.editRevision)throw Error('The originating session changed. Select the browser entry again.');
       const current=model.document().tracks.find(track=>track.id===trackId);if(!current)throw Error('The destination track was removed. Select a track and load the device again.');
+      const instrument=instrumentOf(current),input=nativeInput(instanceView(instrument?.instanceId)?.manifest);
+      if(entry.preset&&input&&input.profile===entry.presetProfile){
+        const [category,name]=entry.preset,rows=await analogLibrary.forProfile(input.profile).load(),preset=rows.find(p=>p.category===category&&p.name===name);
+        if(!preset)throw Error('This instrument preset is no longer available. Refresh the library.');
+        return applyAnalogPreset(instrument.instanceId,input.node,preset,intent);
+      }
       if(model.snapshot().state.playing)throw Error('Stop transport before loading a device.');
       if(model.snapshot().midi.pending)throw Error('Wait for the musical edit to finish before loading a device.');
       let result,targetId=trackId;const previousIds=new Set(actualDevices(current).map(d=>d.instanceId));
@@ -536,7 +569,7 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
         if(destination&&current.chain.kind!=='midi')throw Error('Drop instruments onto a MIDI track. Audio tracks accept audio effects.');
         const replace=destination&&instrumentOf(current);
         const newTrack=!destination&&(current.chain.kind!=='midi'||instrumentOf(current)),trackIds=new Set(model.document().tracks.map(track=>track.id));
-        result=await command('alive_device',{trackId,instanceId:replace?.instanceId??null,action:newTrack?'loadNewTrack':replace?'replace':'load',path:entry.path});
+        result=await command('alive_device',{trackId,instanceId:replace?.instanceId??null,action:newTrack?'loadNewTrack':replace?'replace':'load',path:entry.path,...(entry.preset?{preset:entry.preset}:{})});
         if(newTrack)targetId=result.document.tracks.find(track=>!trackIds.has(track.id))?.id??trackId;
       }else result=await command('alive_device',{trackId,action:'add',path:entry.path,...(destination?{beforeInstanceId:destination.beforeInstanceId}: {})});
       const selectedTrackId=model.document().tracks[selected]?.id;
@@ -553,7 +586,7 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
     sourceSelection={trackId:entry.trackId,sourceId:entry.sourceId,occurrence:null};
     musicKey=clipControlsKey='';workspace.openClip();render();
   }
-  function discardRack(key,cached){for(const view of cached.parameters.values()){workspace.discardPreserved([...view.panel.querySelectorAll('input,select')]);view.surface.dispose();view.host.dispose();}rackCache.delete(key);}
+  function discardRack(key,cached){for(const view of cached.parameters.values()){workspace.discardPreserved([...view.panel.querySelectorAll('input,select')]);view.surface.dispose();view.host?.dispose();}rackCache.delete(key);}
   function buildChain(){
     const track=model.document().tracks[selected],devices=chainDevices(track);
     rootlessInstrumentButton=null;$('chain-title').textContent=`${track.name} chain`;
@@ -582,8 +615,19 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
       }
       const editor=make('button');editor.setAttribute('aria-label',`Edit ${context} in Ultra`);decorate(editor,'edit','Edit in Ultra',{only:true});editor.addEventListener('click',guard(()=>openDevice(reference.instanceId)));tools.replaceChildren(editor,...tools.children);
       const path=make('div','device-card-path',reference.path);path.title=reference.path;
+      const input=nativeInput(instanceView(reference.instanceId)?.manifest);
+      let picker;
+      if(input){
+        const instanceId=reference.instanceId;
+        picker=mountAnalogPresetPicker({doc,library:analogLibrary.forProfile(input.profile),onError:error=>notice(error,true),apply:preset=>{
+          const owner=generation();
+          // Keyboard navigation can queue another selection before the previous preset commits.
+          return enqueue(()=>applyAnalogPreset(instanceId,input.node,preset,{generation:owner,editRevision:model.snapshot().editRevision}));
+        }});
+        header.append(picker.element);
+      }
       header.append(tools);row.append(buildParameters(reference.instanceId),path);
-      $('chain').append(row);chainViews.push({row,choose,bypass,reference,actions});
+      $('chain').append(row);chainViews.push({row,choose,bypass,reference,actions,picker,input});
     });
     const tail=make('div','chain-drop-tail',track.chain.kind==='midi'&&!instrumentOf(track)?'Drop an instrument or audio effect here':'Drop audio effects here');tail.setAttribute('role','group');tail.setAttribute('aria-label','Device chain drop area');$('chain').append(tail);
     rackCache.set(cacheKey,{generation:generation(),trackId:track.id,nodes:[...$('chain').children],views:[...chainViews],parameters:new Map(parameterViews),load:rootlessInstrumentButton});
@@ -639,8 +683,35 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
   }
   function buildParameters(instanceId){
     const device=instanceView(instanceId)?.manifest,panel=make('div','device-controls');
+    if(device?.drumRack){
+      const surface=mountDrumRack({doc,rack:device.drumRack,audition});
+      panel.append(surface.element);parameterViews.set(instanceId,{instanceId,panel,surface});
+      return panel;
+    }
+    const native=nativeInput(device);
+    if(native && ['live12-electric-v1','live12-tension-v1'].includes(native.profile)){
+      const electric=native.profile==='live12-electric-v1';
+      const surface=mountInstrumentPanel({doc,instanceId,node:native.node,invoke,refresh,onError:error=>notice(error,true),
+        mount:electric?mountElectricPanel:mountTensionPanel,edit:electric?applyAliveElectricEdit:applyAliveTensionEdit,
+        read:()=>{
+          const snapshot=model.snapshot(),track=model.document().tracks[selected];
+          const reference=track&&instrumentOf(track);
+          const state=reference?.instanceId===instanceId?reference.nativeSources?.find(s=>s.node===native.node)?.state:null;
+          return {state,enabled:!!state&&!snapshot.midi.pending,generation:snapshot.generation,editRevision:snapshot.editRevision};
+        }});
+      panel.append(surface.element);parameterViews.set(instanceId,{instanceId,panel,surface});
+      return panel;
+    }
     if(!device?.presentation)return panel;
-    const host=createAlivePresentationHost({instanceId,getSnapshot:()=>model.snapshot(),writeBase:(request,assert,assertValue)=>enqueue(async()=>{assert();assertValue();await invoke('alive_base',request);assert();await refresh();assert();})});
+    const invokePanel=async(command,args)=>{
+      if(command!=='alive_native_panel_commit')return invoke(command,args);
+      return enqueue(async()=>{
+        const changed=await invoke(command,args);
+        if(changed)await refresh();
+        return changed;
+      });
+    };
+    const host=createAlivePresentationHost({instanceId,getSnapshot:()=>model.snapshot(),invoke:invokePanel,loadPanelResources,writeBase:(request,assert,assertValue)=>enqueue(async()=>{assert();assertValue();await invoke('alive_base',request);assert();await refresh();assert();})});
     const surface=mountPresentation({doc,root:panel,presentation:device.presentation,host,mode:'performance',onError:error=>notice(error,true)});
     parameterViews.set(instanceId,{instanceId,panel,host,surface});
     return panel;
@@ -666,7 +737,7 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
     if(event.target.closest?.('[data-stretch]')&&sourceOf()?.kind==='audio'){gesture={...context(),captureTarget:piano,kind:'stretch',tempo:sourceOf().sourceTempo,length:sourceLength(sourceOf()),geometry:pianoGeometry,rect:piano.getBoundingClientRect(),start:keyboardPoint,pointerId:event.pointerId};piano.setPointerCapture?.(event.pointerId);piano.focus();event.preventDefault();return;}
     const marker=event.target.closest?.('[data-region]');
     if(marker&&editorOccurrence()){gesture={...context(),captureTarget:piano,kind:'region',regionKind:marker.getAttribute('data-region'),region:structuredClone(editorOccurrence().region),intent:regionIntent(),geometry:pianoGeometry,rect:piano.getBoundingClientRect(),start:keyboardPoint,pointerId:event.pointerId};piano.setPointerCapture?.(event.pointerId);piano.focus();event.preventDefault();return;}
-    if(sourceOf()?.kind!=='audio'&&keyboardPoint.x<pianoGeometry.pad&&keyboardPoint.y>=pianoGeometry.top){keyPreviewPointer=event.pointerId;audition.note({pitch:pitchAt(keyboardPoint,pianoGeometry)});piano.setPointerCapture?.(event.pointerId);event.preventDefault();return;}
+    if(sourceOf()?.kind!=='audio'&&keyboardPoint.x<pianoGeometry.pad&&keyboardPoint.y>=pianoGeometry.top){keyPreviewPointer=event.pointerId;audition.note({pitch:pitchAt(keyboardPoint,pianoGeometry)},{keyboard:true});piano.setPointerCapture?.(event.pointerId);event.preventDefault();return;}
     const hit=event.target.closest?.('[data-note]')??(event.target.getAttribute?.('data-note')!==null?event.target:null);
     const index=hit?.getAttribute?.('data-note')??hit?.attrs?.['data-note'];
     selectedNote=index!==undefined&&index!==null?editorDocument().tracks[selected].notes[Number(index)].id:null;piano.focus();
@@ -678,7 +749,7 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
     paintSelection();
   }));
   piano.addEventListener('pointermove',guard(event=>{
-    if(keyPreviewPointer===event.pointerId){audition.note({pitch:pitchAt(point(event,piano.getBoundingClientRect(),pianoGeometry),pianoGeometry)});return;}
+    if(keyPreviewPointer===event.pointerId){audition.note({pitch:pitchAt(point(event,piano.getBoundingClientRect(),pianoGeometry),pianoGeometry)},{keyboard:true});return;}
     if(!gesture||gesture.pointerId!==event.pointerId)return;const g=gesture,p=point(event,g.rect,g.geometry);
     if(g.kind==='stretch'){const length=Math.round((g.length+beatAt(p,g.geometry)-beatAt(g.start,g.geometry))*4)/4;stretchPreview=Math.max(30,Math.min(240,g.tempo*length/g.length));paintSelection();return;}
     if(g.kind==='timeRange'){clipTimeSelection=timeSelection(beatAt(g.start,g.geometry),beatAt(p,g.geometry),g.geometry.sourceLength);paintSelection();return;}
@@ -716,9 +787,17 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
   piano.addEventListener('keyup',releaseAudition);piano.addEventListener('blur',releaseAudition);
   }
   win?.addEventListener('blur',releaseAudition);
+  function nextClipNote(source){
+    if(source?.kind!=='midi')return null;
+    const pitches=drumPads()?.map(p=>p.note).sort((a,b)=>a-b)??Array.from({length:68},(_,i)=>60+i);
+    for(let beat=0;beat+.25<=source.lengthBeats;beat+=.25){
+      const pitch=pitches.find(p=>!source.notes.some(n=>n.pitch===p&&n.beat<beat+.25&&n.beat+n.duration>beat));
+      if(pitch!==undefined)return {beat,pitch,duration:.25,velocity:100};
+    }
+    return null;
+  }
   function previewAddedNote(){
-    const document=editorDocument(),notes=document.tracks[selected].notes??[];
-    for(let beat=0;beat+.25<=document.lengthBeats;beat+=.25)for(let pitch=60;pitch<=127;pitch++)if(!notes.some(n=>n.pitch===pitch&&n.beat<beat+.25&&n.beat+n.duration>beat)){audition.note({pitch,velocity:100});return;}
+    const note=nextClipNote(sourceOf());if(note)audition.note(note);
   }
   $('add-note').addEventListener('pointerdown',event=>{if(event.button===0){previewAddedNote();$('add-note').setPointerCapture?.(event.pointerId);}});
   $('add-note').addEventListener('keydown',event=>{if(!event.repeat&&['Enter',' '].includes(event.key))previewAddedNote();});
@@ -766,9 +845,13 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
     selected=Math.min(selected,snapshot.document.tracks.length-1);
     const document=editorDocument();if(!document)return;
     const selectionScope=JSON.stringify([snapshot.generation,document.tracks[selected]?.id,selectedClip()?.id,sourceSelection]);if(selectionScope!==clipSelectionScope){clipSelectionScope=selectionScope;clipTimeSelection=null;regionPreview=null;}
-    previewFailure=snapshot.midi?.previewError===4?'Preview reached the native work allowance. Release the key and try again.':snapshot.midi?.previewError&&snapshot.midi.previewError!==6?'Preview was refused by native playback.':'';renderNotice();
-    audition.configure({generation:snapshot.generation,preparationRevision:snapshot.preparationRevision,trackId:document.tracks[selected]?.id,sourceId:sourceOf()?.id,available:!!snapshot.capabilities?.midiPreview});
-    clipView?.preview({enabled:audition.enabled(),available:!!snapshot.capabilities?.midiPreview,reason:snapshot.capabilities?.midiUnavailableReason});
+    previewFailure=snapshot.midi?.previewError===4?'Preview reached the playback work allowance. Release the key and try again.':snapshot.midi?.previewError&&snapshot.midi.previewError!==6?'Preview was refused by native playback.':'';renderNotice();
+    const selectedInstrument=instrumentOf(document.tracks[selected]);
+    const previewAvailable=!!snapshot.capabilities?.midiPreview;
+    const instrumentManifest=instanceView(selectedInstrument?.instanceId)?.manifest;
+    workspace.setNativePanelVisible(!!instrumentManifest?.drumRack||instrumentManifest?.noteInput?.kind==='nativeInstrument');
+    audition.configure({generation:snapshot.generation,preparationRevision:snapshot.preparationRevision,trackId:document.tracks[selected]?.id,sourceId:sourceOf()?.id,available:previewAvailable});
+    clipView?.preview({enabled:audition.enabled(),available:previewAvailable,reason:snapshot.capabilities?.midiUnavailableReason});
     if(masterGeneration!==snapshot.generation){const canceled=masterGeneration!==null&&(!!masterIntent||masterPendingReset);masterGeneration=snapshot.generation;masterIntent=masterReceipt=null;masterPendingReset=false;masterStatus=canceled?'Master pending intent canceled on session change.':'';masterError=false;masterProducer.setGeneration(snapshot.generation);if(canceled)notice(masterStatus,false,'master');else if(noticeOwner==='master')notice('Master state refreshed for this session.',false,'master');}
     renderMaster();renderTransportRequest(snapshot);
     renderLaunchSettings(snapshot);
@@ -790,8 +873,13 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
     $('chain-status').textContent=snapshot.midi.pending?'Wait for the musical edit to finish before changing devices.':snapshot.state.playing?'Stop transport to add, remove, replace or reorder devices. Bypass and base values work live.':'Add, remove, replace and reorder devices while stopped. Bypass and base values work live.';
     $('add-effect').disabled=structuralBlocked||document.tracks[selected].effects.length>=2||deviceCount>=maxDevices;
     const structureMessage=snapshot.midi.pending?'Wait for the musical edit to finish before loading a device.':snapshot.state.playing?'Stop transport before loading a device.':'';
-    browser.render({document:model.document(),instances:snapshot.deviceInstances,instrumentNeedsTrack,instrumentBlocked:structureMessage||($('add-track').disabled?'Track or device capacity reached.':''),effectBlocked:structureMessage||($('add-effect').disabled?'Effect or device capacity reached.':'')});
-    for(const view of chainViews){view.choose.setAttribute('aria-pressed',String(view.reference.instanceId===selectedInstance));view.row.classList.toggle('selected',view.reference.instanceId===selectedInstance);view.bypass.setAttribute('aria-pressed',String(!chainDevices().find(d=>d.instanceId===view.reference.instanceId).bypassed));view.row.classList.toggle('bypassed',!!chainDevices().find(d=>d.instanceId===view.reference.instanceId).bypassed);for(const {button,blocked} of view.actions){button.disabled=structuralBlocked||blocked;button.title=blocked?'Already at this end of the effect chain.':$('chain-status').textContent;}}
+    browser.render({document:model.document(),instances:snapshot.deviceInstances,instrumentNeedsTrack,presetTarget:nativeInput(instanceView(instrumentOf(document.tracks[selected])?.instanceId)?.manifest)?.profile,presetBlocked:snapshot.midi.pending?'Wait for the musical edit to finish.':'',instrumentBlocked:structureMessage||($('add-track').disabled?'Track or device capacity reached.':''),effectBlocked:structureMessage||($('add-effect').disabled?'Effect or device capacity reached.':'')});
+    for(const view of chainViews){
+      if(view.picker){
+        const state=chainDevices().find(r=>r.instanceId===view.reference.instanceId)?.nativeSources?.find(s=>s.node===view.input.node)?.state;
+        view.picker.update(state,snapshot.midi.pending);
+      }
+      view.choose.setAttribute('aria-pressed',String(view.reference.instanceId===selectedInstance));view.row.classList.toggle('selected',view.reference.instanceId===selectedInstance);view.bypass.setAttribute('aria-pressed',String(!chainDevices().find(d=>d.instanceId===view.reference.instanceId).bypassed));view.row.classList.toggle('bypassed',!!chainDevices().find(d=>d.instanceId===view.reference.instanceId).bypassed);for(const {button,blocked} of view.actions){button.disabled=structuralBlocked||blocked;button.title=blocked?'Already at this end of the effect chain.':$('chain-status').textContent;}}
     const nextMusic=JSON.stringify([snapshot.generation,selected,selectedClip()?.id,sourceOf()?.id,document.tracks[selected].sourceKind,document.tempo,document.lengthBeats,document.loopEnabled,document.tracks[selected]?.notes,document.tracks[selected]?.automation,editorOccurrence()?.region,clipTimeSelection,sourceOf()?.kind==='audio'?snapshot.preparedWorkspaces?.sources?.find(item=>item.sourceId===sourceOf()?.id)?.waveformPeaks:null]);
     if(nextMusic!==musicKey){musicKey=nextMusic;paintClipOverview();buildMusic(document);}
     paintLanes();
@@ -804,7 +892,7 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
       meter(view.bar,runtime?.peakLeft??0,runtime?.peakRight??0);view.readout.textContent=peak(runtime?.peakLeft??0,runtime?.peakRight??0);
       for(const button of [...view.actions.children].slice(1)){button.disabled=!!snapshot.state.playing||snapshot.midi.pending||!instrumentOf(track);button.title=snapshot.midi.pending?'Wait for the musical edit to finish before changing devices.':snapshot.state.playing?'Stop transport before replacing a device.':'Replace this instrument from a saved Ultra source; its automation lanes are removed.';}
     });
-    for(const cached of rackCache.values())for(const view of cached.parameters.values())view.host.publish();
+    for(const cached of rackCache.values())for(const view of cached.parameters.values()){view.host?.publish();view.surface.publish?.();}
     const frameBeat=value=>Number(nativeInteger(value)*1000000n/48000n)/1000000*snapshot.document.tempo/60;
     const beat=frameBeat(snapshot.state.position),sixteenth=Math.floor(Math.max(0,beat)*4);
     const musicalPosition=`${Math.floor(sixteenth/16)+1}.${Math.floor(sixteenth/4)%4+1}.${sixteenth%4+1}`,precisePosition=`${beat.toFixed(3)} beats`;
@@ -841,7 +929,7 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
   for(const[id,key]of [['tempo','tempo'],['length','lengthBeats']])$(id).addEventListener('change',guard(()=>{const value=Number($(id).value);if($(id).value===''||!Number.isFinite(value))throw Error('Enter a valid number.');return edit(doc=>{doc[key]=value;});}));$('loop').addEventListener('change',guard(()=>{const value=$('loop').checked;return edit(doc=>{doc.loopEnabled=value;});}));
   function history(direction){cancelGesture();return enqueue(async()=>{try{const before=model.snapshot();const result=await publicationCommand('alive_history',{direction});applySnapshot(result);invalidateScope(before);}finally{await refresh();}selectedNote=null;musicKey='';render();});}
   bind('undo','Undo',()=>history('undo'));bind('redo','Redo',()=>history('redo'));
-  bind('add-note','Add note',()=>{const source=sourceOf();if(source?.kind!=='midi')throw Error('Select a MIDI clip first.');let note=null;for(let beat=0;beat+.25<=source.lengthBeats&&!note;beat+=.25)for(let pitch=60;pitch<=127;pitch++)if(!source.notes.some(n=>n.pitch===pitch&&n.beat<beat+.25&&n.beat+n.duration>beat)){note={beat,pitch,duration:.25,velocity:100};break;}if(!note)throw Error('No room for a note.');return workspaceEdit({kind:'noteCreate',sourceId:source.id,...note});});
+  bind('add-note','Add note',()=>{const source=sourceOf();if(source?.kind!=='midi')throw Error('Select a MIDI clip first.');const note=nextClipNote(source);if(!note)throw Error('No room for a note.');return workspaceEdit({kind:'noteCreate',sourceId:source.id,...note});});
   bind('add-effect','Add effect',()=>structural(null,'add'));
   function openDevice(instanceId){const origin=generation();return enqueue(()=>{if(generation()!==origin)throw Error('The originating device session changed.');return command('alive_editor',{instanceId});});}
   bind('edit-device','Edit selected device in Ultra',()=>openDevice(selectedInstance));

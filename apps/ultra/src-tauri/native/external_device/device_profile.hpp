@@ -13,5 +13,6 @@ struct LiveDeviceProfile {
  unsigned parameter_count;
  size_t descriptor_begin_offset,descriptor_end_offset,descriptor_record_size;
  const UltraExternalParameter* descriptors;
+ unsigned reserved_parameter=UINT32_MAX;
 };
 }

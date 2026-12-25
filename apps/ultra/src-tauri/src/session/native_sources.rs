@@ -14,7 +14,8 @@ pub(super) fn validate(sources: &[PersistedSource]) -> Result<Vec<Source>, Strin
     sources.iter().map(|source| {
         if !seen.insert(source.node) { return Err("Duplicate native source state node".into()); }
         // Keep JSON precision through the existing descriptor/range validator.
-        let params = json!({"device":"Analog","state":source.state});
+        let profile = crate::canvas::live_device::profile(source.state["profile"].as_str().unwrap_or(""))?;
+        let params = json!({"device":profile.name,"state":source.state});
         Source::parse(source.node, params.as_object().unwrap())
     }).collect()
 }

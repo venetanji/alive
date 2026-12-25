@@ -2,7 +2,7 @@ import {deviceAdmissionReason} from './alive-browser.mjs';
 const deviceType='application/x-alive-browser-device';
 
 // Only a drag started by this browser can load a device. File/text drops stay external.
-export function mountDeviceDrop({doc,win,scope,track,onDrop,onError}){
+export function mountDeviceDrop({doc,win,scope,track,canApplyPreset=()=>false,onDrop,onError}){
   let drag=null,highlight=null,decoration=null,lastError='';
   function clearHighlight(){if(highlight){highlight.classList.remove('device-drop-target');if(decoration)highlight.classList.remove(decoration);}highlight=null;decoration=null;}
   function cancel(){clearHighlight();drag=null;lastError='';}
@@ -31,6 +31,7 @@ export function mountDeviceDrop({doc,win,scope,track,onDrop,onError}){
     if(!now||now.generation!==drag.intent.generation||now.editRevision!==drag.intent.editRevision)return 'The device drag session changed. Drag the device again.';
     if(!current)return 'The destination track was removed. Drag the device again.';
     if(now.pending)return 'Wait for the musical edit to finish before loading a device.';
+    if(drag.entry.preset&&canApplyPreset(current,drag.entry))return '';
     if(now.playing)return 'Stop transport before loading a device.';
     if(drag.entry.kind==='instrument'&&current.chain.kind!=='midi')return 'Drop instruments onto a MIDI track. Audio tracks accept audio effects.';
     if(drag.entry.kind==='audioEffect'&&current.effects.length>=2)return 'This track already has two effects. Remove an effect before adding another.';

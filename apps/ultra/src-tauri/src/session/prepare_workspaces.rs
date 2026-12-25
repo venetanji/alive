@@ -91,6 +91,7 @@ pub(super) fn prepare(
         length_frames: frame_at(project.length_beats, project.tempo)?,
         schedule: PreparedWorkspaces::default(),
     };
+    let mut drum_frames = 0_usize;
     for (track, reference) in references {
         let device = super::prepare::prepare_device(reference, path, track).map_err(|e| {
             format!(
@@ -98,6 +99,10 @@ pub(super) fn prepare(
                 project.tracks[track].name, reference.instance_id
             )
         })?;
+        drum_frames += device.drum_samples.iter().map(|s| s.len() / 2).sum::<usize>();
+        if drum_frames > 32_000_000 {
+            return Err("Drum Racks exceed 32 million stereo frames in this session".into());
+        }
         let instrument = matches!(&project.tracks[track].chain,ChainV4::Midi{instrument:Some(instrument)} if instrument.instance_id==reference.instance_id);
         let expected = if instrument {
             crate::canvas::device::DeviceKind::Instrument

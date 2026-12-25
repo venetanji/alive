@@ -60,7 +60,7 @@ function decode(values,dormant){
 }
 
 // Static model/native knowledge alone grants no physical display or dial authority.
-export function createAnalogPanelBindings({expected,catalog,dormantValues=new Map(),onChange=()=>{}}={}){
+export function createAnalogPanelBindings({expected,catalog,dormantValues=new Map(),onChange=()=>{},followRevision=false}={}){
   validateExpected(expected);validateCatalog(expected,catalog);
   if(!(dormantValues instanceof Map)||dormantValues.size>3)fail('expected bounded dormant selections.');
   const dormant=new Map(dormantValues);
@@ -103,7 +103,11 @@ export function createAnalogPanelBindings({expected,catalog,dormantValues=new Ma
   }
   function observe(next){
     if(disconnected)return false;
-    try{validateExpected(next?.expected);if(!sameIdentity(origin,next.expected))return false;}catch{return false;}
+    try{
+      validateExpected(next?.expected);
+      const identity=followRevision?{...origin,runtimeRevision:next.expected.runtimeRevision}:origin;
+      if(!sameIdentity(identity,next.expected))return false;
+    }catch{return false;}
     if(!sameValues(current.state.values,next.expected.state.values)){observed=null;appliedModel=null;}
     current=clone(next.expected);model=decode(current.state.values,dormant);
     let accepted=true;

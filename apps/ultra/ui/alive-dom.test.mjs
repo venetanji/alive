@@ -468,7 +468,25 @@ test('piano Preview is set-wide, initially off, and sends held keys to native wi
   await page.find('Select Harmony slot 1').fire('click');assert.equal(toggle.attrs['aria-pressed'],'true');
   await page.ids.get('add-note').fire('pointerdown',{pointerId:72});await settle();assert.equal(previewCalls.at(-1).action,'note');
   await page.ids.get('add-note').fire('pointerup',{pointerId:72});await settle();assert.equal(previewCalls.at(-1).action,'release');
-  await toggle.fire('click');await piano.fire('pointerdown',{pointerId:71,clientX:5,clientY:50});await settle();assert.equal(previewCalls.length,4);
+  await toggle.fire('click');await piano.fire('pointerdown',{pointerId:71,clientX:5,clientY:80});await settle();assert.equal(previewCalls.length,5);assert.equal(previewCalls.at(-1).action,'note');
+  await piano.fire('pointerup',{pointerId:71});await settle();assert.equal(previewCalls.at(-1).action,'release');
+  view.dispose();
+});
+test('Drum Rack pads audition with Preview off and Add note chooses a mapped pitch',async()=>{
+  const initial=workspaceState(),page=dom('./alive.html'),calls=[];
+  const instrument=initial.document.tracks[0].chain.instrument;
+  initial.deviceInstances[instrument.instanceId].manifest.drumRack={pads:[{note:36,name:'Kick'},{note:42,name:'Hat'}],limitations:[]};
+  initial.document.sources[0].notes=[];
+  const native=backend(initial),view=mountAlive({...page,invoke:async(name,args)=>{
+    if(name==='alive_midi_preview'){calls.push(args);return {serial:'1'};}
+    return native.invoke(name,args);
+  }});
+  await settle();
+  const pad=page.find('Play Hat (MIDI 42)');
+  await pad.fire('pointerdown',{pointerId:1});await pad.fire('pointerup',{pointerId:1});
+  assert.deepEqual(calls.map(c=>[c.action,c.pitch]),[['note',42],['release',undefined]]);
+  await page.find('Add note').fire('click');
+  assert.equal(view.model.document().sources[0].notes[0].pitch,36);
   view.dispose();
 });
 test('native Preview work refusal is visible instead of claiming audition succeeded',async()=>{

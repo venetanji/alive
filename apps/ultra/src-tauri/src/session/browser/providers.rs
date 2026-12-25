@@ -1,5 +1,9 @@
 use super::*;
-use crate::canvas;
+use crate::canvas::{
+    self,
+    device::{DeviceKind, HostManifest, HostNoteInput},
+};
+use crate::session::host::{native_note_admission, PLAYBACK_PROFILE};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, io::Read};
 
@@ -43,15 +47,36 @@ impl Builder {
             self.push(entry);
             return;
         }
-        let result = self.read_saved(path, user);
-        match result {
-            Ok((name, kind, profile)) => {
-                entry.name = name;
-                entry.kind = kind;
+        match self.read_saved(path, user) {
+            Ok((manifest, profile)) => {
+                if let Some((_, profile)) = super::super::analog_presets::factory_node(path, &manifest) {
+                    entry.preset_profile = Some(profile.id.into());
+                }
+                if let Some(rack)=&manifest.drum_rack {
+                    entry.description=format!("Drum Rack / {} sampled pads",rack.pads.len());
+                    entry.preset_profile=Some("drum-rack-v1".into());
+                }
+                entry.name = manifest.name;
+                entry.kind = match manifest.kind {
+                    DeviceKind::Instrument => MusicalKind::Instrument,
+                    DeviceKind::AudioEffect => MusicalKind::AudioEffect,
+                };
                 entry.profile = Some(profile);
-                entry.qualification = Qualification::Qualified;
-                entry.availability = Availability::Ready;
-                entry.reason = None;
+                let admission = match manifest.note_input {
+                    _ if manifest.drum_rack.is_some() && super::super::drum_rack::capability().is_none() => Err(crate::session::host::AdmissionError{code:0,message:"This playback engine has no Drum Rack support".into()}),
+                    Some(HostNoteInput::NativeInstrument { .. }) => {
+                        native_note_admission(PLAYBACK_PROFILE, 1)
+                    }
+                    _ => Ok(()),
+                };
+                match admission {
+                    Ok(()) => {
+                        entry.qualification = Qualification::Qualified;
+                        entry.availability = Availability::Ready;
+                        entry.reason = None;
+                    }
+                    Err(error) => entry.reason = Some(error.message),
+                }
             }
             Err(reason) => {
                 entry.reason = Some(reason);
@@ -60,11 +85,7 @@ impl Builder {
         self.push(entry);
     }
 
-    fn read_saved(
-        &mut self,
-        path: &Path,
-        user: bool,
-    ) -> Result<(String, MusicalKind, String), String> {
+    fn read_saved(&mut self, path: &Path, user: bool) -> Result<(HostManifest, String), String> {
         let file = fs::File::open(path).map_err(|e| format!("Cannot read saved device: {e}"))?;
         let metadata = file.metadata().map_err(|e| e.to_string())?;
         if !metadata.is_file() {
@@ -104,13 +125,8 @@ impl Builder {
             return Err("Alive has not admitted native-source Voice or cross-document send/receive profiles".into());
         }
         let manifest = canvas::device::host_manifest(&patch, &prepared.native, &prepared.live_devices)?;
-        let kind = match manifest.kind {
-            canvas::device::DeviceKind::Instrument => MusicalKind::Instrument,
-            canvas::device::DeviceKind::AudioEffect => MusicalKind::AudioEffect,
-        };
         Ok((
-            manifest.name,
-            kind,
+            manifest,
             patch["profile"].as_str().unwrap_or_default().to_owned(),
         ))
     }
@@ -171,6 +187,7 @@ impl Builder {
                     kind,
                     path,
                     profile: None,
+                    preset_profile: None,
                     qualification: Qualification::Unsupported,
                     availability: Availability::Unavailable,
                     reason,
@@ -297,6 +314,7 @@ impl Builder {
                     kind: MusicalKind::Instrument,
                     path: Some(canonical),
                     profile: None,
+                    preset_profile: None,
                     qualification: Qualification::Unsupported,
                     availability: Availability::Unavailable,
                     reason: None,
@@ -394,6 +412,7 @@ impl Builder {
                     kind,
                     path: None,
                     profile: None,
+                    preset_profile: None,
                     qualification: Qualification::Candidate,
                     availability: Availability::Unavailable,
                     reason: Some(reason.into()),

@@ -16,6 +16,10 @@
 .live-range:has(.live-range-input:hover:not(:disabled)) .live-dial-face,.live-range.is-adjusting .live-dial-face{fill:#141414}
 .live-range.is-disabled{opacity:.4}
 .live-range.is-disabled .live-range-input{cursor:default}
+.live-scrub-value:not(:disabled):not([readonly]){cursor:ns-resize;touch-action:none}
+.live-scrub-value[type=number]{appearance:textfield}
+.live-scrub-value::-webkit-inner-spin-button,.live-scrub-value::-webkit-outer-spin-button{appearance:none;margin:0}
+.live-scrub-value.is-adjusting{user-select:none}
 .live-slider{width:100%;min-width:80px;height:24px;display:flex;align-items:center}
 .live-slider .live-range-input{appearance:none;-webkit-appearance:none;width:100%;min-width:0;height:5px;min-height:0;padding:0;margin:0;border:0;border-radius:0;background:linear-gradient(to right,var(--live-accent) 0 var(--live-position),var(--live-well) var(--live-position) 100%);cursor:ew-resize;touch-action:none}
 .live-slider .live-range-input::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:5px;height:15px;border:1px solid var(--live-well);border-radius:0;background:var(--live-ink)}

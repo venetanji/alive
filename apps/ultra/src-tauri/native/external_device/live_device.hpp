@@ -17,6 +17,8 @@ class LiveDeviceBank {
  bool bind(CanvasRuntime& runtime)noexcept;
  bool rearm(CanvasRuntime& runtime,char* error,size_t capacity);
  bool set_states(const UltraLiveDeviceStateUpdate* updates,unsigned count,char* error,size_t capacity)noexcept;
+ bool stage_hosted_state(const UltraLiveDeviceStateUpdate&,char* error,size_t capacity,bool transient=false)noexcept;
+ int finish_hosted_state(bool cancel)noexcept;
  unsigned parameters(unsigned node,UltraLiveDeviceParameterState* states,unsigned capacity)const noexcept;
  bool apply_pending()noexcept;
  bool has(unsigned node)const noexcept;

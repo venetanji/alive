@@ -8,6 +8,10 @@
 #include "alive_session_clip_policy.hpp"
 #include "alive_session_workspace_envelope.hpp"
 #include "alive_session_bits.hpp"
+#include "alive_drum_rack.hpp"
+#ifdef ULTRA_ALIVE_NATIVE_TEST
+#include "alive_session_note_inputs.hpp"
+#endif
 #include <memory>
 #include <atomic>
 #include <cstring>
@@ -69,6 +73,7 @@ class AliveSession {
  std::array<CanvasPlan,16> parameter_plans_{};
  // Serialized control ingress resolves handles before enqueue; callback never searches.
  std::array<int,CanvasWorkspace::MaxDocuments> document_devices_{};
+ std::array<std::unique_ptr<AliveDrumRack>,16> drum_racks_{};
  const char* error_="No Alive session configured.";
  static bool flag(unsigned value)noexcept{return value<=1;}
  static bool gain(double value)noexcept{return std::isfinite(value)&&value>=0&&value<=4;}
@@ -124,6 +129,7 @@ class AliveSession {
  }
  void discontinuity(CanvasWorkspace& workspace)noexcept{
   ++state_.generation;
+  for(auto& rack:drum_racks_)if(rack)rack->clear();
   for(unsigned d=0;d<config().device_count;++d){auto& runtime=workspace.runtime(config().devices[d].document);runtime.reset(runtime.plan());}
   chase(workspace);
   if(!state_.playing){auto discard=[](alive::Event){return true;};for(unsigned d=0;d<config().device_count;++d)workspace.stop(config().devices[d].document,0,discard);}
@@ -167,6 +173,11 @@ class AliveSession {
   return ALIVE_MASTER_OK;
  }
  bool hosted(unsigned document)const noexcept{for(unsigned d=0;d<config().device_count;++d)if(config().devices[d].document==document)return true;return false;}
+ bool owns_native_workspace_device(uint64_t preparation,unsigned document,uint64_t revision)const noexcept{
+  if(mode_!=Mode::Workspaces||preparation!=config().preparation_revision)return false;
+  const int device=resolve(document,revision);
+  return device>=0&&(workspace_native_devices_&(1u<<unsigned(device)));
+ }
  bool validate(const AliveSessionConfig& c)noexcept{AliveSessionConfigV2 normalized{};return normalize_v1(c,normalized)&&validate_config(normalized,true);}
  bool validate_v2(const AliveSessionConfigV2& c)noexcept{return validate_config(c,false);}
  private:
@@ -280,7 +291,7 @@ class AliveSession {
    for(unsigned p=0;p<device.parameter_count;++p){const auto& b=device.parameters[p];if(!change_canvas_param(parameter_plans[d],b.node,b.param,b.base))return reject("Alive base parameter cannot be prepared.");}
   }
   for(unsigned d=0;d<CanvasWorkspace::MaxDocuments;++d)if(workspace.live(d)&&documents[d]<0)return reject("Alive session cannot mix unrelated document roots.");
-  parameter_plans_=parameter_plans;document_devices_=documents;active_config_=&config_storage_;config().legacy(c);mode_=Mode::Legacy;
+  drum_racks_={};parameter_plans_=parameter_plans;document_devices_=documents;active_config_=&config_storage_;config().legacy(c);mode_=Mode::Legacy;
   const uint64_t absolute=state_.absolute_frame,generation=state_.generation;state_={};state_.version=3;state_.struct_bytes=sizeof state_;state_.absolute_frame=absolute;state_.generation=generation;
   state_.configured=1;state_.track_count=c.track_count;state_.device_count=c.device_count;head_=0;tail_=0;applied_stop_=stop_epoch_.load();clear_master();
   for(unsigned t=0;t<c.track_count;++t){auto& ts=state_.tracks[t].mixer;ts.gain=c.tracks[t].gain;ts.mute=c.tracks[t].mute;ts.solo=c.tracks[t].solo;}
@@ -291,10 +302,27 @@ class AliveSession {
  public:
  bool configure(const AliveSessionConfig& c,CanvasWorkspace& workspace)noexcept{AliveSessionConfigV2 normalized{};return normalize_v1(c,normalized)&&configure_common(normalized,workspace,&c);}
  bool configure_v2(const AliveSessionConfigV2& c,CanvasWorkspace& workspace)noexcept{return configure_common(c,workspace,nullptr);}
+ bool set_drum_rack(unsigned index,uint64_t revision,const AliveDrumPadV1* pads,unsigned count,CanvasWorkspace& workspace){
+  if(mode_!=Mode::Workspaces||!configured()||state_.playing||index>=config().device_count)return reject("Drum rack requires a stopped prepared workspace instrument.");
+  const auto& device=config().devices[index];
+  if(device.kind!=ALIVE_SESSION_DEVICE_INSTRUMENT||device.revision!=revision||device.parameter_count||!workspace.live(device.document))
+   return reject("Stale or invalid drum rack identity.");
+  const auto& plan=workspace.runtime(device.document).plan();
+  const int note=plan.find(device.note_node);
+  if(plan.graph.revision!=revision||plan.graph.node_count!=2||plan.graph.edge_count||note<0||
+     plan.graph.nodes[note].kind!=PolyNote||plan.graph.nodes[1-note].kind!=SignalDac)
+   return reject("Drum rack requires a PolyNote and stereo DAC shell.");
+  unsigned used=0;
+  for(unsigned d=0;d<drum_racks_.size();++d)if(d!=index&&drum_racks_[d])used+=drum_racks_[d]->frames();
+  auto candidate=std::make_unique<AliveDrumRack>();
+  if(!candidate->prepare(pads,count,AliveDrumRack::MaxSessionFrames-used))return reject("Invalid drum rack pad, PCM or frame bounds.");
+  drum_racks_[index]=std::move(candidate);
+  publish(workspace);return true;
+ }
  void reset(CanvasWorkspace& workspace)noexcept{
   if(mode_!=Mode::Legacy){terminate_v3(workspace,ALIVE_SESSION_V3_STOP_CANCELED);const auto absolute=state_.absolute_frame,generation=state_.generation;state_={};state_.absolute_frame=absolute;state_.generation=generation;}
   else {state_.playing=0;discontinuity(workspace);}
-  mode_=Mode::Legacy;active_config_=&config_storage_;state_.profile=0;config()={};state_.configured=0;state_.track_count=0;state_.device_count=0;head_=0;tail_=0;document_devices_.fill(-1);clear_master();publish(workspace);
+  drum_racks_={};mode_=Mode::Legacy;active_config_=&config_storage_;state_.profile=0;config()={};state_.configured=0;state_.track_count=0;state_.device_count=0;head_=0;tail_=0;document_devices_.fill(-1);clear_master();publish(workspace);
  }
  bool start()noexcept{if(mode_!=Mode::Legacy)return reject("Use identity-bearing v3 requests.");if(!configured())return reject("No Alive session configured.");Command c{};c.kind=1;return enqueue(c);}
  uint64_t stop()noexcept{
@@ -349,6 +377,10 @@ class AliveSession {
    if(mode_==Mode::Workspaces&&alive_session_test_dispatch)alive_session_test_dispatch(state_.absolute_frame,resolved_[event.track].source,resolved_[event.track].occurrence,event);
 #endif
    if(event.kind==ALIVE_SESSION_AUTOMATION)parameter(workspace,event.device,event.target,event.value);
+   else if(auto& rack=drum_racks_[event.device];rack){
+    if(event.kind==ALIVE_SESSION_NOTE_ON)rack->note_on(event.target,unsigned(event.value));
+    else if(event.kind==ALIVE_SESSION_NOTE_OFF)rack->note_off(event.target);
+   }
    else{const auto& device=config().devices[event.device];CanvasMessage message{};unsigned inlet=0;
     if(event.kind==ALIVE_SESSION_SUSTAIN){inlet=1;message.count=1;message.values[0]=event.value;}else{message.count=2;message.values[0]=event.target;message.values[1]=event.value;}
     auto discard=[](alive::Event){return true;};workspace.event(device.document,device.revision,device.note_node,inlet,message,0,discard);
@@ -365,10 +397,10 @@ class AliveSession {
   for(unsigned t=0;t<config().track_count;++t)if(config().tracks[t].instrument!=UINT32_MAX&&config().devices[config().tracks[t].instrument].document==document)return mix_track(t,signal);
   return signal;
  }
- std::array<double,2> mix_track(unsigned t,const std::array<double,2>& signal)noexcept{
+ std::array<double,2> mix_track(unsigned t,const std::array<double,2>& signal,bool drum_output=false)noexcept{
   bool solo=false;for(unsigned t=0;t<config().track_count;++t)solo|=state_.tracks[t].mixer.solo;
   {auto& ts=state_.tracks[t].mixer;
-   if(((!state_.playing||(mode_!=Mode::Legacy&&state_.tracks[t].active_clip==ALIVE_SESSION_V3_NONE))&&!midi_output(t))||ts.mute||(solo&&!ts.solo))return {};
+   if(((!state_.playing||(mode_!=Mode::Legacy&&state_.tracks[t].active_clip==ALIVE_SESSION_V3_NONE))&&!midi_output(t)&&!drum_output)||ts.mute||(solo&&!ts.solo))return {};
    const std::array<double,2> output{signal[0]*ts.gain,signal[1]*ts.gain};
    if(std::isfinite(output[0]))ts.peak_left=std::max(ts.peak_left,std::abs(output[0]));
    if(std::isfinite(output[1]))ts.peak_right=std::max(ts.peak_right,std::abs(output[1]));
@@ -379,9 +411,11 @@ class AliveSession {
   std::array<double,2> sum{};
   for(unsigned t=0;t<config().track_count;++t){const auto& track=config().tracks[t];
    std::array<double,2> signal{};
+   bool drum_output=false;
    // AudioIn readers share one per-instance bundle; instruments receive zero.
    if(track.instrument!=UINT32_MAX){const unsigned doc=config().devices[track.instrument].document;
-     signal=workspace.runtime(doc).signal_sample(voices[doc*2],voices[doc*2+1],next_offset,emit,true,{});
+     if(auto& rack=drum_racks_[track.instrument];rack){drum_output=rack->active_voices()!=0;signal=rack->render();}
+     else signal=workspace.runtime(doc).signal_sample(voices[doc*2],voices[doc*2+1],next_offset,emit,true,{});
    }else if(mode_==Mode::Workspaces&&state_.playing&&state_.tracks[t].active_clip!=UINT32_MAX){
      const auto &source=config().sources[state_.tracks[t].active_clip];
      if(source.kind==ALIVE_SESSION_V4_AUDIO){const auto &buffer=config().audio[source.audio_buffer];const auto phase=state_.tracks[t].phase;
@@ -392,7 +426,7 @@ class AliveSession {
     const auto wet=workspace.runtime(effect.document).signal_sample(voices[effect.document*2],voices[effect.document*2+1],next_offset,emit,true,signal);
     if(!state_.devices[d].bypassed)signal=wet;
    }
-   const auto endpoint=mix_track(t,signal);sum[0]+=endpoint[0];sum[1]+=endpoint[1];
+   const auto endpoint=mix_track(t,signal,drum_output);sum[0]+=endpoint[0];sum[1]+=endpoint[1];
   }
   if(master_ramp_){const unsigned step=65-master_ramp_;master_.current_gain=master_from_+(master_.target_gain-master_from_)*double(step)/64.;--master_ramp_;}
   else master_.current_gain=master_.target_gain;
@@ -415,7 +449,9 @@ class AliveSession {
   else if(state_.position>=config().length_frames){state_.playing=0;discontinuity(workspace);}
  }
  void publish(const CanvasWorkspace& workspace)noexcept{
-  state_.version=3;state_.struct_bytes=sizeof state_;state_.rejected=rejected_.load();if(mode_!=Mode::Legacy){state_.requested_stop_epoch=stop_epoch_.load();state_.applied_stop_epoch=applied_stop_;}for(unsigned t=0;t<config().track_count;++t)state_.tracks[t].mixer.active_voices=config().tracks[t].instrument==UINT32_MAX?0:workspace.runtime(config().devices[config().tracks[t].instrument].document).active_voice_count();
+  state_.version=3;state_.struct_bytes=sizeof state_;state_.rejected=rejected_.load();if(mode_!=Mode::Legacy){state_.requested_stop_epoch=stop_epoch_.load();state_.applied_stop_epoch=applied_stop_;}
+  for(unsigned t=0;t<config().track_count;++t){const auto index=config().tracks[t].instrument;
+   state_.tracks[t].mixer.active_voices=index==UINT32_MAX?0:drum_racks_[index]?drum_racks_[index]->active_voices():workspace.runtime(config().devices[index].document).active_voice_count();}
   if(mode_==Mode::Workspaces){const auto projected=project_v4();publish_wire(projected);}
   else publish_wire(state_);
  }

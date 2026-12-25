@@ -275,6 +275,8 @@ struct Document {
     edges: Vec<Edge>,
     #[serde(rename = "presentation", deserialize_with = "required_presentation")]
     _presentation: Value,
+    #[serde(default, rename="drumRack")]
+    _drum_rack: Option<crate::session::drum_rack::Rack>,
     #[serde(default, deserialize_with = "device::present")]
     device: Option<device::Device>,
 }

@@ -16,6 +16,8 @@
     "active": false,
     "icon": ["../../ultra/src-tauri/icons/icon.ico", "../../ultra/src-tauri/icons/icon.png"],
     "resources": {
+      "../../ultra/scripts/import-drum-racks.py": "alive-session/scripts/import-drum-racks.py",
+      "../../ultra/scripts/import_drum_racks.py": "alive-session/scripts/import_drum_racks.py",
       "../examples/empty-workspaces.alive": "alive-session/alive/examples/empty-workspaces.alive",
       "../examples/two-instruments.alive": "alive-session/alive/examples/two-instruments.alive",
       "../examples/midi-arrangement.alive": "alive-session/alive/examples/midi-arrangement.alive",

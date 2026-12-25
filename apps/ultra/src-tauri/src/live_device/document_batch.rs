@@ -7,13 +7,13 @@ struct PreparedBatch { _private: [u8; 0] }
 #[repr(C)]
 struct Exchange { _private: [u8; 0] }
 #[repr(C)]
-struct NativeDocument {
-    struct_bytes: u32,
-    document: u32,
-    graph: *const canvas::NativeGraph,
-    sources: *const NativeSource,
-    source_count: u32,
-    reserved: u32,
+pub struct NativeDocument {
+    pub(crate) struct_bytes: u32,
+    pub(crate) document: u32,
+    pub(crate) graph: *const canvas::NativeGraph,
+    pub(crate) sources: *const NativeSource,
+    pub(crate) source_count: u32,
+    pub(crate) reserved: u32,
 }
 extern "C" {
     fn ultra_prepare_document_batch_v1(rows: *const NativeDocument, count: u32, error: *mut c_char, capacity: usize) -> *mut PreparedBatch;
@@ -32,20 +32,25 @@ pub(crate) struct Document<'a> {
 pub(crate) struct DocumentBatch(NonNull<PreparedBatch>);
 pub(crate) struct DocumentExchange(NonNull<Exchange>);
 
+pub(crate) fn with_native_documents<T>(documents: &[Document<'_>],
+    operation: impl FnOnce(&[NativeDocument]) -> T) -> Result<T, String> {
+    if documents.len() > 6 { return Err("A document batch requires at most six explicit rows.".into()); }
+    let sources = documents.iter().map(|document| SourceRows::new(document.sources)).collect::<Result<Vec<_>, _>>()?;
+    let rows = documents.iter().zip(&sources).map(|(document, source)| NativeDocument {
+        struct_bytes: std::mem::size_of::<NativeDocument>() as u32,
+        document: document.slot, graph: document.graph, sources: source.rows.as_ptr(),
+        source_count: source.rows.len() as u32, reserved: 0,
+    }).collect::<Vec<_>>();
+    Ok(operation(&rows))
+}
+
 impl DocumentBatch {
     pub(crate) fn prepare(documents: &[Document<'_>]) -> Result<Self, String> {
-        if documents.len() > 6 { return Err("A document batch requires at most six explicit rows.".into()); }
-        let sources = documents.iter().map(|document| SourceRows::new(document.sources)).collect::<Result<Vec<_>, _>>()?;
-        let rows = documents.iter().zip(&sources).map(|(document, source)| NativeDocument {
-            struct_bytes: std::mem::size_of::<NativeDocument>() as u32,
-            document: document.slot, graph: document.graph, sources: source.rows.as_ptr(),
-            source_count: source.rows.len() as u32, reserved: 0,
-        }).collect::<Vec<_>>();
         let mut prepared = std::ptr::null_mut();
-        native_result(|error, capacity| {
+        with_native_documents(documents, |rows| native_result(|error, capacity| {
             prepared = unsafe { ultra_prepare_document_batch_v1(rows.as_ptr(), rows.len() as u32, error, capacity) };
             i32::from(!prepared.is_null())
-        })?;
+        }))??;
         Ok(Self(NonNull::new(prepared).unwrap()))
     }
 

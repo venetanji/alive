@@ -64,7 +64,7 @@ bool publication_reserve_v4(unsigned scans,unsigned writes,uint64_t guard=0)noex
 }
 bool publication_work_v4(const MidiBank& bank,unsigned notes)noexcept {
   if(publication_control_&&!state_.playing)return true;
-  const bool preview=midi_enabled_&&bank.preview_admitted;
+  const bool preview=midi_enabled_&&(launch_active_?bank.preview_admitted:bank.regular_preview_admitted);
   const auto& proof=launch_active_?(preview?bank.launch:bank.base_launch):(preview?bank.regular:bank.base_regular);
   const auto& future=launch_active_?bank.launch_placement:bank.placement;
   const auto limits=clip_admission::policy(config().profile);
@@ -113,7 +113,9 @@ void publication_sample(CanvasWorkspace& workspace)noexcept {
     finish_publication(ALIVE_SESSION_V4_CANCELED,ALIVE_SESSION_V4_STOP_CANCELED);return;
   }
   if(request.bank_revision!=publication_state_.bank_revision){finish_publication(ALIVE_SESSION_V4_REJECTED,ALIVE_SESSION_V4_STALE_PREPARATION);return;}
-  if((launch_active_&&!bank.launch_admitted)||((midi_state_.preview_active||midi_preview_pending_.serial)&&!bank.preview_admitted)){
+  const bool needs_preview_proof=(midi_state_.preview_active&&!midi_native_owner())||
+      (midi_preview_pending_.serial&&!midi_native_track(midi_preview_pending_.track));
+  if((launch_active_&&!bank.launch_admitted)||(needs_preview_proof&&!bank.preview_admitted)){
     finish_publication(ALIVE_SESSION_V4_REJECTED,ALIVE_SESSION_V4_WORK_LIMIT);return;
   }
   unsigned placement_work=0,mapped_tracks=0;
@@ -216,7 +218,8 @@ void publication_sample(CanvasWorkspace& workspace)noexcept {
   }
   state_.track_count=bank.config.track_count;state_.position=position;
   std::copy_n(tracks.begin(),8,state_.tracks);resolved_=resolved;cursors_=cursor;clear_=clear;midi_held_=held;
-  midi_bank_=next;midi_enabled_=midi_enabled_&&bank.preview_admitted;midi_->admitted=bank.preview_admitted;active_config_.store(&bank.runtime,std::memory_order_release);
+  midi_bank_=next;midi_enabled_=midi_enabled_&&(launch_active_?bank.preview_admitted:bank.regular_preview_admitted);
+  midi_->admitted=bank.preview_admitted;active_config_.store(&bank.runtime,std::memory_order_release);
   midi_->active.store(next,std::memory_order_release);
   launch_admitted_=bank.launch_admitted;
   midi_charge(notes);
@@ -267,8 +270,7 @@ bool publication(const AliveSessionConfigV4& candidate,const AliveSessionAudioBu
      !valid_map_v4(request.placements,64,old.placement_count,candidate.placement_count))
     return reject_v4(ALIVE_SESSION_V4_BAD_OWNERSHIP,"Invalid stable-identity publication maps.");
   for(unsigned d=0;d<old.device_count;++d){if(!same_root_v4(old.devices[d],candidate.devices[d]))return reject_v4(ALIVE_SESSION_V4_GRAPH_REJECTED,"Live publication must retain its prepared device roots.");
-    if(!measured_graph(candidate.devices[d],d,candidate.events,candidate.event_count,workspace.runtime(candidate.devices[d].document).plan().graph,
-       [&](unsigned error,const char* message){return reject_v4(error,message);}))return false;
+    if(!validate_workspace_graph(candidate,d,workspace.runtime(candidate.devices[d].document).plan().graph,workspace_native_devices_))return false;
   }
   for(unsigned t=0;t<old.track_count;++t){const auto n=request.tracks[t];const auto& a=old.tracks[t];
     if(n==None){if(a.instrument!=None||a.effect_count)return reject_v4(ALIVE_SESSION_V4_GRAPH_REJECTED,"Removing a prepared root requires a graph transaction.");continue;}

@@ -1,8 +1,9 @@
 # Electric Profile Qualification
 
-This module directory contains authored interoperability facts for the locally
-qualified Electric DLL and current GUI/Graphics resource identities. It is not
-registered as a playable profile. There is no guessed native default state.
+This profile contains authored interoperability facts for the installed Electric
+DLL and its GUI and Graphics resources. The ordinary-note initialization
+policy is qualified with the opt-in native adapter. Alive registration and
+desktop playback require integration through the shared host.
 
 `facts.mjs` provides all 33 native signatures. Descriptor auxiliary floats are
 deliberately omitted: the retained catalog does not identify them as defaults
@@ -45,8 +46,16 @@ preset supplies 32 of these fields; it does not contain
 DummyPerNotePitchBendRange. The planner reports that exact missing slot and
 returns no partial batch. The current host constructor explicitly initializes
 the dummy field to 48 while the separate saved PerNotePitchBendRange is 0;
-the planner never substitutes either value. Host/MPE initialization behavior
-must be qualified before selecting the constructor value for runtime use.
+the planner never substitutes either value.
+
+`factory-state.mjs` applies a separate ordinary-note policy. It checks an
+active standalone model and initializes slot 32 to the verified constructor
+value of 48 when the input has no explicit dummy setting. An explicit dummy
+setting retains its value. The separate saved `PerNotePitchBendRange` is checked
+against its host range and retained in the private import receipt.
+`PitchBendRange` maps to native slot 1. The six-field source state represents
+commanded DSP values. Settled post-preset slot 32 and effective MPE behavior
+remain unqualified.
 
 With an explicit parsed model-value Map, `bindings.mjs` provides immutable
 read-only snapshots for disabled controls. `parameter-display.mjs` supplies
@@ -87,15 +96,60 @@ family or the missing dummy pitch-bend policy.
 Controlled private ordinary-note probes with an explicit complete 33-slot
 candidate additionally exercised descriptors, initialization, notes/releases,
 active Volume updates, two instances and one edited save/reconstruct run.
-The candidate keeps `runtimeEligible:false`; these observations do not select
-a generic missing-field policy or establish deterministic reconstruction.
-The installed default still produces no initialization plan without an explicit
-DummyPerNotePitchBendRange value.
+The retained r6 candidate keeps `runtimeEligible:false` and provides an
+independent reference vector for the ordinary-note factory import. The
+retained candidate SHA-256 is
+`7f47a65728c2ea3a926cb49a0a5e964d40c9e4ae407d96dfc85d0af9edac24e9`.
+The installed factory file SHA-256 is
+`4634fa6dbfc9c49467ca41255e73f48e26a6af4e43414a4114c424350de7e9b7`.
 
-Required before registration: qualified model/native bridge and every slot's
-initialization policy, runtime comparison of physical parsing/rounding,
-complete panel support, transport and actual Alive timing/admission. Current
-resource captures resolve all 33 controls with zero enabled inputs. Verified
+## Installed Preset Qualification
+
+The importer found 18 standalone Electric presets, including Factory Default,
+in the installed Core Library. Ten Electric-containing racks were excluded.
+The installed Factory Packs root contained no standalone Electric presets.
+The other default Pack and User Library roots were absent. All 18 saved
+`PerNotePitchBendRange` values were 0. The imported factory vector exactly
+matches the r6 reference vector. The 18-row catalog SHA-256 is
+`c8ce0b8fc9561651e6fc1f3ac0a109e8de00f1126a7e565e7a1db72a11242092`.
+
+All 18 presets passed MIDI 60 and 67 in fresh adapter instances at 48 kHz.
+Each instance matched 33 exact indexed descriptor signatures and acknowledged
+all 33 float32 commands. Both channels produced finite PCM and crossed the
+onset threshold in 1.667 to 1.896 ms. Release fell below the measurement
+threshold in 0 to 0.15 s at 50 ms resolution. Every dominant pitch interval
+measured +701 cents. Factory Default measured 261.627 Hz and 392.254 Hz.
+The native library SHA-256 was
+`37a05ecda2bf782afbdd2c9ccc5312589ec5aecaabc9e70b671064af04919f96`.
+
+The importer accepts `--core`, repeatable `--pack` and `--user` paths, and
+`ULTRA_LIVE_RESOURCES`. It inventories matching standalone presets, records
+excluded files, and writes a local catalog and receipt with mode 0600. A
+malformed or missing Factory Default aborts import. Reproduce the qualification
+with Node, Python with NumPy, and an opt-in local `libultra_native.so`.
+
+```sh
+evidence="$HOME/.cache/alive-ultra-evidence/next-instruments-20261124/electric-work"
+resources="${ULTRA_LIVE_RESOURCES:-$HOME/.wine-ableton/drive_c/ProgramData/Ableton/Live 12 Suite/Resources}"
+node apps/ultra/scripts/import-electric-presets.mjs \
+  --output "$evidence/electric.json" --report "$evidence/import-receipt.json"
+python3 -B apps/ultra/tests/verify_electric_preset_audio.py \
+  --native /absolute/path/to/libultra_native.so \
+  --dll "$resources/Devices/Pc/Electric_64.dll" \
+  --catalog "$evidence/electric.json" \
+  --report "$evidence/catalog-audio-new.json"
+```
+
+## Alive Integration
+
+The low-level adapter admits the pinned installed Electric DLL. Shared
+integration requires the Electric descriptor registry and resources, Rust
+profile identity and slot validation, a JavaScript profile/catalog entry,
+and an installed Alive playback and saved-state restoration check.
+
+Current resource captures resolve all 33 controls with zero enabled inputs.
+Editor writes, runtime physical parsing and rounding, and MPE require separate
+qualification. Verified
 original base/mask artwork, embedded content sizing and module navigation labels
 are implemented. The exact original schematic subtree centers both 90x90 artwork
 layers at cell-relative `(8,4)` within the 106x98 cell, preserving the declared
@@ -110,7 +164,9 @@ or private note audio alone.
 Run boundary tests with:
 
 ```
-node --test apps/ultra/ui/live-profiles/electric/*.test.mjs
+node --test apps/ultra/ui/live-profiles/electric/*.test.mjs \
+  apps/ultra/scripts/import-electric-presets.test.mjs
+python3 -B apps/ultra/tests/verify_electric_preset_audio.py --self-test
 ```
 
 The browser parser tests are in `apps/ultra/tests/ci/electric-profile.spec.mjs`.

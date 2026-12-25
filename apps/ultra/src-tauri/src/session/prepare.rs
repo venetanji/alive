@@ -16,6 +16,7 @@ pub struct PreparedDevice {
     pub graph: canvas::NativeGraph,
     pub(crate) live_devices: Vec<canvas::live_device::Source>,
     pub manifest: canvas::device::HostManifest,
+    pub(crate) drum_samples: Vec<std::sync::Arc<[f32]>>,
 }
 #[derive(Clone, Debug)]
 pub enum PreparedTrackInput { Midi { instrument: Option<usize> }, Audio }
@@ -101,7 +102,8 @@ pub(super) fn prepare_device(reference: &DeviceInstance, session_path: &Path, tr
         return Err("Alive's native instrument profile does not support legacy Voice or cross-document send/receive nodes".into());
     }
     let manifest = canvas::device::host_manifest(&patch, &graph, &compiled.live_devices)?;
-    Ok(PreparedDevice { instance_id: reference.instance_id.clone(), track, path: loaded.path, patch, graph, live_devices: compiled.live_devices, manifest })
+    let drum_samples=manifest.drum_rack.as_ref().map(|r|r.prepare(&loaded.path)).transpose()?.unwrap_or_default();
+    Ok(PreparedDevice { drum_samples, instance_id: reference.instance_id.clone(), track, path: loaded.path, patch, graph, live_devices: compiled.live_devices, manifest })
 }
 
 pub fn edit_parameter(patch: &mut serde_json::Value, id: u32, key: &str, value: f64) -> bool {

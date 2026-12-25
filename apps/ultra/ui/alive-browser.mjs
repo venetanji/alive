@@ -1,4 +1,4 @@
-const categories=[['all','All'],['instrument','Instruments'],['audioEffect','Audio Effects'],['midiEffect','MIDI Effects'],['source','Project Clips']];
+const categories=[['all','All'],['instrument','Instruments'],['drumRack','Drum Racks'],['audioEffect','Audio Effects'],['midiEffect','MIDI Effects'],['source','Project Clips']];
 
 export function deviceAdmissionReason(entry){
   if(entry?.qualification!=='qualified'||entry.availability!=='ready')return entry?.reason||'This device is not available for loading.';
@@ -10,7 +10,14 @@ export function deviceAdmissionReason(entry){
 export function browserEntries(bundled=[],document,instances={}){
   const entries=[],paths=new Set();
   function device(entry){if(!entry.path||paths.has(entry.path))return;paths.add(entry.path);entries.push({...entry,id:`device:${entry.path}`,provider:'project',qualification:'qualified',availability:'ready',reason:null,profile:null,dependencies:[]});}
-  for(const entry of bundled){entries.push(entry);if(entry.path)paths.add(entry.path);}
+  for(const entry of bundled){
+    entries.push(entry);if(entry.path)paths.add(entry.path);
+    for(const {category,name} of entry.presets??[]){
+      entries.push({id:JSON.stringify([entry.id,category,name]),parentId:entry.id,presetProfile:entry.presetProfile,preset:[category,name],
+        name,kind:entry.kind,path:entry.path,description:`${entry.name} / ${category}`,
+        qualification:entry.qualification,availability:entry.availability,reason:entry.reason});
+    }
+  }
   for(const track of document?.tracks??[]){
     const instrument=track.chain.kind==='midi'?track.chain.instrument:null;
     for(const [reference,kind]of [[instrument,'instrument'],...(track.effects??[]).map(effect=>[effect,'audioEffect'])]){
@@ -27,7 +34,7 @@ export function browserEntries(bundled=[],document,instances={}){
 
 export function filterEntries(entries,query='',category='all'){
   const words=String(query).trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  return entries.filter(entry=>(category==='all'||entry.kind===category)&&words.every(word=>`${entry.name} ${entry.description??''} ${entry.reason??''}`.toLocaleLowerCase().includes(word)));
+  return entries.filter(entry=>(category==='all'||entry.kind===category||category==='drumRack'&&entry.presetProfile==='drum-rack-v1')&&words.every(word=>`${entry.name} ${entry.description??''} ${entry.reason??''}`.toLocaleLowerCase().includes(word)));
 }
 
 export function mountBrowser({doc,root,onLoad,onSource,onCatalog,onNavigate=()=>{},onDeviceDrag=()=>{},onDragEnd=()=>{}}){
@@ -50,6 +57,10 @@ export function mountBrowser({doc,root,onLoad,onSource,onCatalog,onNavigate=()=>
   nav.append(make('div','browser-group-label','Library'));
   for(const [id,label]of categories){
     const button=make('button','browser-category'),glyph=make('span',`browser-glyph ${id}`);glyph.setAttribute('aria-hidden','true');button.append(glyph,make('span','',label));button.setAttribute('aria-label',`Browse ${label}`);button.addEventListener('click',()=>{category=id;paint();if(id!=='source')ensureCatalog();});nav.append(button);categoryButtons.push([id,button]);
+  }
+  function visibleEntries(){
+    const searching=!!search.value.trim();
+    return filterEntries(entries,search.value,category).filter(entry=>!entry.parentId||searching||expanded.has(entry.parentId));
   }
   function selectedEntry(){return entries.find(entry=>entry.id===selected);}
   async function ensureCatalog(refreshIndex=false){
@@ -77,7 +88,7 @@ export function mountBrowser({doc,root,onLoad,onSource,onCatalog,onNavigate=()=>
   function choose(id){selected=id;paint();}
   function expand(id,open){if(open)expanded.add(id);else expanded.delete(id);paint();}
   function move(keyName){
-    const visible=filterEntries(entries,search.value,category);if(!visible.length)return;
+    const visible=visibleEntries();if(!visible.length)return;
     const index=visible.findIndex(entry=>entry.id===selected),next=keyName==='Home'?0:keyName==='End'?visible.length-1:Math.max(0,Math.min(visible.length-1,index+(keyName==='ArrowUp'?-1:1)));
     choose(visible[next].id);list.querySelector?.('[aria-selected="true"]')?.scrollIntoView?.({block:'nearest'});
   }
@@ -87,7 +98,7 @@ export function mountBrowser({doc,root,onLoad,onSource,onCatalog,onNavigate=()=>
     catch(error){status.textContent=String(error);status.classList.add('error');}
   }
   function paint(){
-    const visible=filterEntries(entries,search.value,category);
+    const visible=visibleEntries();
     if(selected&&!entries.some(entry=>entry.id===selected))selected=null;
     const selectedVisible=visible.some(entry=>entry.id===selected);
     for(const [id,button]of categoryButtons)button.setAttribute('aria-pressed',String(category===id));
@@ -95,28 +106,29 @@ export function mountBrowser({doc,root,onLoad,onSource,onCatalog,onNavigate=()=>
     if(nextResultsKey!==resultsKey){
       resultsKey=nextResultsKey;const scrollTop=list.scrollTop;list.replaceChildren();
       for(const entry of visible){
-      const row=make('button','browser-result'),disclosure=make('span','browser-disclosure'),glyph=make('span',`browser-glyph ${entry.kind}`),name=make('span','browser-result-name',entry.name),device=entry.kind!=='source',open=device&&expanded.has(entry.id),childId=`browser-preset-${entries.indexOf(entry)}`;
-      row.id=`browser-entry-${entries.indexOf(entry)}`;row.type='button';row.tabIndex=-1;row.setAttribute('role','treeitem');row.setAttribute('aria-level','1');row.setAttribute('data-entry',entry.id);row.setAttribute('aria-label',entry.name);row.title=[entry.name,entry.description,entry.reason].filter(Boolean).join(' / ');
-      disclosure.setAttribute('aria-hidden','true');if(device){row.setAttribute('aria-expanded',String(open));if(open)row.setAttribute('aria-describedby',childId);}else disclosure.classList.add('leaf');
+      const row=make('button','browser-result'),disclosure=make('span','browser-disclosure'),glyph=make('span',`browser-glyph ${entry.kind}`),name=make('span','browser-result-name',entry.name),device=entry.kind!=='source'&&!entry.parentId,open=device&&expanded.has(entry.id),childId=`browser-preset-${entries.indexOf(entry)}`;
+      row.id=`browser-entry-${entries.indexOf(entry)}`;row.type='button';row.tabIndex=-1;row.setAttribute('role','treeitem');row.setAttribute('aria-level',entry.parentId?'2':'1');row.setAttribute('data-entry',entry.id);row.setAttribute('aria-label',entry.name);row.title=[entry.name,entry.description,entry.reason].filter(Boolean).join(' / ');
+      disclosure.setAttribute('aria-hidden','true');if(device){row.setAttribute('aria-expanded',String(open));if(open&&!entry.presets?.length)row.setAttribute('aria-describedby',childId);}else disclosure.classList.add('leaf');
       if(entry.kind!=='source'){const blocked=deviceAdmissionReason(entry);row.draggable=!blocked;row.classList.toggle('unavailable',!!blocked);row.addEventListener('dragstart',event=>{if(disposed||deviceAdmissionReason(entry)){event.preventDefault();return;}choose(entry.id);onDeviceDrag(entry,event);});row.addEventListener('dragend',onDragEnd);}
       glyph.setAttribute('aria-hidden','true');row.append(disclosure,glyph,name);row.addEventListener('click',event=>{choose(entry.id);if(device&&event.target===disclosure)expand(entry.id,!expanded.has(entry.id));list.focus();});row.addEventListener('dblclick',event=>{if(event.target===disclosure)return;choose(entry.id);load();});list.append(row);
-      if(open){const child=make('div','browser-preset-unavailable','Presets unavailable');child.id=childId;child.setAttribute('role','treeitem');child.setAttribute('aria-label','Preset browsing unavailable');child.setAttribute('aria-level','2');child.setAttribute('aria-disabled','true');child.title='The Browser catalog does not expose preset names or an apply-preset operation.';list.append(child);}
+      if(open&&!entry.presets?.length){const child=make('div','browser-preset-unavailable','Presets unavailable');child.id=childId;child.setAttribute('role','treeitem');child.setAttribute('aria-label','Preset browsing unavailable');child.setAttribute('aria-level','2');child.setAttribute('aria-disabled','true');child.title='The Browser catalog does not expose preset names or an apply-preset operation.';list.append(child);}
       }
       list.scrollTop=scrollTop;
     }
     for(const row of list.children)if(row.getAttribute('data-entry'))row.setAttribute('aria-selected',String(row.getAttribute('data-entry')===selected));
-    const chosen=selectedVisible?selectedEntry():null,blocked=chosen&&chosen.kind!=='source'?(deviceAdmissionReason(chosen)||(chosen.kind==='instrument'?state.instrumentBlocked:state.effectBlocked)):'';
+    const chosen=selectedVisible?selectedEntry():null,canApply=chosen?.preset&&!!state.presetTarget&&chosen.presetProfile===state.presetTarget,blocked=chosen&&chosen.kind!=='source'?(deviceAdmissionReason(chosen)||(canApply?state.presetBlocked:chosen.kind==='instrument'?state.instrumentBlocked:state.effectBlocked)):'';
     const active=[...list.children].find(row=>row.getAttribute('data-entry')===selected&&selectedVisible);
     if(active)list.setAttribute('aria-activedescendant',active.id);else list.removeAttribute('aria-activedescendant');
     empty.hidden=visible.length>0;empty.textContent=search.value.trim()?'No results. Try another search.':category==='source'?'No clips in this project.':'No devices found.';
-    description.textContent=chosen?[chosen.description??'Saved Ultra device',chosen.reason].filter(Boolean).join(' / '):'Drag an instrument or effect onto a track';activate.disabled=!chosen||!!blocked;activate.setAttribute('aria-label',chosen?.kind==='source'?'Open Clip':chosen?.kind==='instrument'?(state.instrumentNeedsTrack?'Add Track':'Load Instrument'):'Add Effect');actionIcon(activate,'M3 9h12 M9 3v12');activate.title=blocked??activate.getAttribute('aria-label');
+    description.textContent=chosen?[chosen.description??'Saved Ultra device',chosen.reason].filter(Boolean).join(' / '):'Drag an instrument or effect onto a track';activate.disabled=!chosen||!!blocked;activate.setAttribute('aria-label',chosen?.kind==='source'?'Open Clip':canApply?'Apply Preset':chosen?.kind==='instrument'?(state.instrumentNeedsTrack?'Add Track':'Load Instrument'):'Add Effect');actionIcon(activate,'M3 9h12 M9 3v12');activate.title=blocked??activate.getAttribute('aria-label');
     list.setAttribute('aria-busy',String(catalogState==='loading'));
     status.textContent=[blocked,catalogError,catalogState==='loading'?'Loading library...':`${visible.length} ${visible.length===1?'item':'items'}`,...catalogNotices].filter(Boolean).join(' / ');status.classList.toggle('error',!!catalogError);
   }
-  function update(next){state=next;const nextEntries=browserEntries(bundled,next.document,next.instances);const nextKey=JSON.stringify([nextEntries,next.instrumentBlocked,next.effectBlocked,next.instrumentNeedsTrack]);if(nextKey===key)return;key=nextKey;entries=nextEntries;paint();}
+  function update(next){state=next;const nextEntries=browserEntries(bundled,next.document,next.instances);const nextKey=JSON.stringify([nextEntries,next.instrumentBlocked,next.effectBlocked,next.instrumentNeedsTrack,next.presetTarget,next.presetBlocked]);if(nextKey===key)return;key=nextKey;entries=nextEntries;paint();}
   search.addEventListener('input',()=>{paint();ensureCatalog();});
   search.addEventListener('keydown',event=>{if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();move(event.key);list.focus();}else if(event.key==='Escape'){event.preventDefault();search.value='';paint();}});
-  list.addEventListener('keydown',event=>{if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();move(event.key);}else if(['ArrowLeft','ArrowRight'].includes(event.key)){const visible=filterEntries(entries,search.value,category),entry=visible.find(item=>item.id===selected)??visible[0];if(entry&&entry.kind!=='source'){event.preventDefault();selected=entry.id;expand(entry.id,event.key==='ArrowRight');}}else if(event.key===' '){event.preventDefault();const visible=filterEntries(entries,search.value,category);if(!visible.some(entry=>entry.id===selected)&&visible.length)choose(visible[0].id);}else if(event.key==='Enter'){event.preventDefault();load();}});
+  list.addEventListener('keydown',event=>{if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();move(event.key);}else if(['ArrowLeft','ArrowRight'].includes(event.key)){const visible=visibleEntries(),entry=visible.find(item=>item.id===selected)??visible[0];if(entry?.parentId&&event.key==='ArrowLeft'){event.preventDefault();choose(entry.parentId);}
+    else if(entry&&!entry.parentId&&entry.kind!=='source'){event.preventDefault();selected=entry.id;expand(entry.id,event.key==='ArrowRight');}}else if(event.key===' '){event.preventDefault();const visible=visibleEntries();if(!visible.some(entry=>entry.id===selected)&&visible.length)choose(visible[0].id);}else if(event.key==='Enter'){event.preventDefault();load();}});
   const preserve=event=>{if(!root.contains(doc.activeElement)&&!activate.contains(event.target))onNavigate();};
   root.addEventListener('pointerdown',preserve,true);
   refresh.addEventListener('click',()=>{ensureCatalog(true);});activate.addEventListener('click',load);paint();ensureCatalog();

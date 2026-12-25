@@ -40,6 +40,66 @@ test('Analog XML rejects ambiguous values before generating native state', async
   expect(errors).toEqual([true, true, true, true]);
 });
 
+test('Analog numbers scrub vertically and still accept typed edits', async ({page}) => {
+  await page.evaluate(async () => {
+    const {createNumber}=await import('/live-controls.mjs');
+    window.edits=[];
+    const field=createNumber(document,{label:'Analog value',value:.5,min:0,max:1,drag:true,
+      display:{format:String,parse:Number},onInput:value=>edits.push(['preview',value]),
+      onChange:value=>edits.push(['commit',value]),onCancel:()=>edits.push(['cancel'])});
+    Object.assign(field.input.style,{margin:'100px',height:'24px'});
+    document.body.append(field.element);
+  });
+  const number=page.getByRole('spinbutton',{name:'Analog value'}),rect=await number.boundingBox();
+  const x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x,y-16,{steps:4});
+  await expect(number).toHaveValue('0.6');
+  await expect(number).toHaveAttribute('aria-valuenow','0.6');
+  expect(await page.evaluate(()=>edits.filter(([phase])=>phase==='commit'))).toEqual([]);
+  await page.mouse.up();await expect.poll(()=>page.evaluate(()=>edits.at(-1))).toEqual(['commit',.6]);
+  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x,y+16,{steps:4});
+  await expect(number).toHaveValue('0.5');await page.keyboard.press('Escape');await page.mouse.up();
+  await expect(number).toHaveValue('0.6');
+  expect(await page.evaluate(()=>edits.at(-1))).toEqual(['cancel']);
+  await number.fill('.27');await number.press('Enter');
+  await expect.poll(()=>page.evaluate(()=>edits.at(-1))).toEqual(['commit',.27]);
+});
+
+test('Analog fits its instrument page and pages through every parameter without scrolling', async ({page}) => {
+  await page.evaluate(async () => {
+    const css=document.createElement('link');css.rel='stylesheet';css.href='/canvas-presentation-view.css';
+    await new Promise((resolve,reject)=>{css.onload=resolve;css.onerror=reject;document.head.append(css);});
+    const {createAnalogPanelPages}=await import('/live-profiles/analog/panel-pages.mjs');
+    const layout=document.createElement('div');layout.className='live-device-view';
+    Object.assign(layout.style,{width:'700px',height:'184px'});
+    layout.append(document.createElement('button'));layout.firstChild.textContent='Noise';
+    Object.assign(document.body.style,{width:'540px',height:'195px'});
+    const parameters=Array.from({length:12},(_,index)=>({group:'Noise',label:`Numeric control ${index+1}`,key:`index:${index}`,
+      bindingId:`index:${index}`,range:'0 to 1',type:'number',min:0,max:1,step:'any',getState:()=>({value:.5,known:true,enabled:true}),onChange:()=>true}));
+    const panel=createAnalogPanelPages(document,{element:layout,width:700,height:184,refresh(){},hasDraft:()=>false,dispose(){}},()=>parameters,
+      {read:()=>({visible:false,enabled:false}),enable(){}});
+    document.body.append(panel.element);
+  });
+  const fits=()=>page.locator('.alive-analog-content').evaluate(e=>e.clientWidth>=e.scrollWidth&&e.clientHeight>=e.scrollHeight);
+  await expect.poll(fits).toBe(true);
+  await expect(page.getByRole('button',{name:'Noise',exact:true})).toBeInViewport({ratio:1});
+  for(const pageName of ['Parameters','Native values']){
+    await page.getByRole('button',{name:pageName,exact:true}).click();
+    const active=page.locator('.alive-analog-parameters:visible'),next=active.getByRole('button',{name:'Next',exact:true});
+    const seen=[];
+    while(true){
+      await expect.poll(fits).toBe(true);
+      seen.push(...await active.getByRole('spinbutton').evaluateAll(inputs=>inputs.map(input=>input.getAttribute('aria-label'))));
+      if(await next.isDisabled())break;
+      await next.click();
+    }
+    expect(seen).toEqual(Array.from({length:12},(_,index)=>`Numeric control ${index+1}`));
+    await active.getByRole('searchbox').fill('control 12');
+    await expect(active.getByRole('spinbutton')).toHaveCount(1);
+    await expect(active.getByRole('spinbutton',{name:'Numeric control 12'})).toBeVisible();
+  }
+});
+
 test('verified local Analog packet retains explicit editor coverage gaps', async ({page}) => {
   test.skip(!process.env.ALIVE_ANALOG_PACKET, 'Requires the private, verified Analog r1 evidence packet.');
   const manifestPath = process.env.ALIVE_ANALOG_PACKET;

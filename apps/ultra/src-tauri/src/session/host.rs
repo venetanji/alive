@@ -2,7 +2,11 @@
 use super::*;
 use serde::Serialize;
 use std::path::Path;
-use crate::live_device::document_batch::{Document, DocumentBatch, DocumentExchange};
+use std::time::{Duration, Instant};
+use crate::canvas::device::HostNoteInput;
+use crate::live_device::document_batch::{with_native_documents, Document, DocumentBatch, DocumentExchange};
+
+pub(super) const PLAYBACK_PROFILE: u32 = native::V4_PROFILE_2X4;
 
 #[derive(Default)]
 pub struct Host {
@@ -11,7 +15,19 @@ pub struct Host {
     owned_roots: [bool; 16],
     pub preparation_revision: u64,
     pub bank_revision: u64,
+    native_panel_serial: u64,
+    native_panel_preview: Option<NativePanelPreview>,
 }
+struct NativePanelPreview {
+    token: u64,
+    preparation: u64,
+    document: usize,
+    revision: u64,
+    source: usize,
+    current: crate::canvas::live_device::Source,
+    deadline: Instant,
+}
+const NATIVE_PANEL_LEASE: Duration = Duration::from_secs(2);
 pub(super) struct InstallFailure { pub message:String, pub rollback_serial:Option<u64> }
 #[cfg(test)]
 thread_local! { static TEST_FAIL_AFTER_RESET:std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
@@ -57,7 +73,7 @@ impl Host {
         let (project,workspace)=(&prepared.saved.score,&prepared.schedule);
         let (common,graphs)=self.configuration_common(prepared,installed)?;
         let mut config=Box::<native::ConfigV4>::default();
-        config.profile=native::V4_PROFILE_2X4;config.work_policy=native::V4_WORK_POLICY_1;
+        config.profile=PLAYBACK_PROFILE;config.work_policy=native::V4_WORK_POLICY_1;
         config.preparation_revision=if installed{self.preparation_revision}else{self.preparation_revision.checked_add(1).ok_or("Native preparation revision exhausted")?};
         config.track_count=common.track_count;config.device_count=common.device_count;config.devices=common.devices;
         config.event_count=common.event_count;config.events=common.events;config.loop_enabled=common.loop_enabled;
@@ -83,6 +99,118 @@ impl Host {
         let p=self.prepared.as_ref().ok_or("Create or open an Alive session")?;
         Ok(View{document:&p.saved.score,path:&p.origin,devices:p.devices.iter().map(|d|&d.manifest).collect()})
     }
+    pub(super) fn native_panel_source(
+        &self,
+        instance_id: &str,
+        node: u32,
+    ) -> Result<(&crate::canvas::live_device::SourceState, crate::live_device::Parameters), String> {
+        let (index, source) = self.native_panel_location(instance_id, node)?;
+        let state = &self.prepared.as_ref().unwrap().devices[index].live_devices[source].state;
+        let catalog = crate::live_device::read_parameters(index as u32, self.revisions[index], node, state.values.len())?;
+        Ok((state, catalog))
+    }
+    fn native_panel_location(&self, instance_id: &str, node: u32) -> Result<(usize, usize), String> {
+        let prepared = self.prepared.as_ref().ok_or("Open an Alive session")?;
+        let (index, device) = prepared.devices.iter().enumerate()
+            .find(|(_, device)| device.instance_id == instance_id)
+            .ok_or("Native instrument instance is no longer available")?;
+        let Some(HostNoteInput::NativeInstrument { node: owner_node, profile, profile_version, .. }) = &device.manifest.note_input else {
+            return Err("This device has no native instrument panel".into());
+        };
+        let source = device.live_devices.iter()
+            .position(|source| node == *owner_node && source.node == node && source.state.profile == *profile && source.state.version == *profile_version)
+            .ok_or("Native instrument panel source changed")?;
+        Ok((index, source))
+    }
+    fn native_panel_candidate(node: u32, next_state: serde_json::Value,
+        original: &crate::canvas::live_device::Source)
+        -> Result<(super::native_sources::PersistedSource, crate::canvas::live_device::Source), String> {
+        let update = super::native_sources::PersistedSource { node, state: next_state };
+        let [candidate]: [_; 1] = super::native_sources::validate(std::slice::from_ref(&update))?
+            .try_into().map_err(|_| "Native source update must name exactly one source")?;
+        if !original.same_identity(&candidate) { return Err("Native instrument panel source changed".into()); }
+        Ok((update, candidate))
+    }
+    fn matching_native_panel_preview(&self, token: u64, document: usize, source: usize) -> Result<&NativePanelPreview, String> {
+        self.native_panel_preview.as_ref().filter(|p| p.token == token && p.document == document && p.source == source
+            && p.preparation == self.preparation_revision && p.revision == self.revisions[document]
+            && Instant::now() < p.deadline).ok_or_else(|| "The instrument gesture has ended. Start a new gesture.".into())
+    }
+    pub(super) fn preview_native_panel(&mut self, instance_id: &str, node: u32, token: Option<u64>,
+        next_state: serde_json::Value) -> Result<u64, String> {
+        let (document, source) = self.native_panel_location(instance_id, node)?;
+        let revision = self.revisions[document];
+        let original = &self.prepared.as_ref().unwrap().devices[document].live_devices[source];
+        let (_, candidate) = Self::native_panel_candidate(node, next_state, original)?;
+        let (token, current) = if let Some(token) = token {
+            (token, &self.matching_native_panel_preview(token, document, source)?.current)
+        } else {
+            if self.native_panel_preview.is_some() { return Err("Finish the current instrument gesture first.".into()); }
+            (self.native_panel_serial.checked_add(1).ok_or("instrument gesture identities exhausted")?, original)
+        };
+        if current.state != candidate.state {
+            crate::live_device::preview_hosted_state(self.preparation_revision, document as u32, revision, &candidate)?;
+        }
+        self.native_panel_serial = token;
+        self.native_panel_preview = Some(NativePanelPreview { token, preparation: self.preparation_revision,
+            document, revision, source, current: candidate, deadline: Instant::now() + NATIVE_PANEL_LEASE });
+        Ok(token)
+    }
+    pub(super) fn cancel_native_panel_preview(&mut self, token: Option<u64>) -> Result<bool, String> {
+        let Some(gesture) = self.native_panel_preview.as_ref().filter(|p| token.is_none_or(|token| p.token == token)) else { return Ok(false); };
+        if gesture.preparation == self.preparation_revision && gesture.revision == self.revisions[gesture.document] {
+            let original = &self.prepared.as_ref().ok_or("Open an Alive session")?
+                .devices[gesture.document].live_devices[gesture.source];
+            crate::live_device::commit_hosted_state(gesture.preparation, gesture.document as u32, gesture.revision, original)?;
+        }
+        self.native_panel_preview = None;
+        Ok(true)
+    }
+    pub(super) fn expire_native_panel_preview(&mut self, now: Instant) -> Result<bool, String> {
+        if self.native_panel_preview.as_ref().is_some_and(|p| now >= p.deadline) {
+            self.cancel_native_panel_preview(None)
+        } else { Ok(false) }
+    }
+    pub(super) fn finish_native_panel(&mut self, instance_id: &str, node: u32, token: Option<u64>,
+        next_state: serde_json::Value, history: &mut super::history::History) -> Result<bool, String> {
+        if let Some(token) = token {
+            let (document, source) = self.native_panel_location(instance_id, node)?;
+            self.matching_native_panel_preview(token, document, source)?;
+            match self.commit_native_panel(instance_id, node, next_state, history) {
+                Ok(true) => { self.native_panel_preview = None; Ok(true) }
+                result => { self.cancel_native_panel_preview(Some(token))?; result }
+            }
+        } else {
+            self.cancel_native_panel_preview(None)?;
+            self.commit_native_panel(instance_id, node, next_state, history)
+        }
+    }
+    pub(super) fn commit_native_panel(&mut self, instance_id: &str, node: u32, next_state: serde_json::Value,
+                                      history: &mut super::history::History) -> Result<bool, String> {
+        let (index, source_index) = self.native_panel_location(instance_id, node)?;
+        let prepared = self.prepared.as_mut().unwrap();
+        let device = &mut prepared.devices[index];
+        let (update, candidate) = Self::native_panel_candidate(node, next_state, &device.live_devices[source_index])?;
+        if device.live_devices[source_index].state == candidate.state { return Ok(false); }
+
+        let mut patch = device.patch.clone();
+        super::native_sources::apply(&mut patch, std::slice::from_ref(&update), &device.live_devices)?;
+        let mut saved = prepared.saved.clone();
+        let sources = &mut saved.score.device_mut(instance_id)?.native_sources;
+        sources.retain(|source| source.node != node);
+        sources.push(update);
+        super::persistence::serialize_saved(&saved)?;
+        let mut next_history = history.clone();
+        next_history.record_with_launch(&prepared.saved.score, &saved.score, &prepared.saved.launch, &saved.launch,
+            "Edit native instrument")?;
+
+        crate::live_device::commit_hosted_state(self.preparation_revision, index as u32, self.revisions[index], &candidate)?;
+        device.patch = patch;
+        device.live_devices[source_index] = candidate;
+        prepared.saved = saved;
+        *history = next_history;
+        Ok(true)
+    }
     fn configuration_common(&self, prepared: &PreparedSession, installed:bool) -> Result<(Box<native::ConfigV4>, Vec<crate::canvas::NativeGraph>),String> {
         let mut config = Box::<native::ConfigV4>::default();
         config.track_count = prepared.tracks.len() as u32;
@@ -99,7 +227,7 @@ impl Host {
             let output = &device.manifest.output;
             let input = device.manifest.input.as_ref();
             let mut native = native::DeviceV2 { document: index as u32, kind: if device.manifest.kind == crate::canvas::device::DeviceKind::Instrument { 1 } else { 2 },
-                note_node: device.manifest.note_input.as_ref().map(|input| input.built_in_node()).transpose()?.unwrap_or(0), input_node: input.map_or(0, |i| i.node),
+                note_node: device.manifest.note_input.as_ref().map_or(0, HostNoteInput::node), input_node: input.map_or(0, |i| i.node),
                 input_channels: input.map_or(0, |i| i.bundle.channels), input_layout: input.map_or(0, |i| layout(&i.bundle.layout)),
                 output_channels: output.channels, output_layout: layout(&output.layout),
                 parameter_count: device.manifest.parameters.len() as u32, revision: graph.revision, bypassed: reference.bypassed as u32, ..Default::default() };
@@ -124,6 +252,45 @@ impl Host {
         }
         Ok((config, graphs))
     }
+    fn native_notes(prepared: &PreparedSession, config: &native::ConfigV4) -> Result<Option<native::NoteInputsV1>, AdmissionError> {
+        let native_roots = prepared.devices.iter().filter(|device|
+            matches!(device.manifest.note_input, Some(HostNoteInput::NativeInstrument { .. }))).count();
+        if native_roots == 0 { return Ok(None); }
+        native_note_admission(config.profile, native_roots)?;
+        let mut notes = native::NoteInputsV1 { count: config.device_count,
+            preparation_revision: config.preparation_revision, ..Default::default() };
+        for (index, (device, row)) in prepared.devices.iter().zip(&mut notes.inputs).enumerate() {
+            let descriptor = &config.devices[index];
+            *row = native::NoteInputV1 { device: index as u32, document: descriptor.document,
+                note_node: descriptor.note_node, revision: descriptor.revision, ..Default::default() };
+            row.kind = match &device.manifest.note_input {
+                None => native::NOTE_NONE,
+                Some(HostNoteInput::PolyNote { .. }) => native::NOTE_POLY,
+                Some(HostNoteInput::NativeInstrument { node, profile, profile_version, .. }) => {
+                    let invalid = || AdmissionError { code: native::V4_BAD_SOURCE,
+                        message: format!("Instance '{}' has mismatched native instrument source identity", device.instance_id) };
+                    let source = device.live_devices.iter().find(|source| {
+                        source.node == *node && source.state.profile == *profile && source.state.version == *profile_version
+                    }).ok_or_else(invalid)?;
+                    if !profile.is_ascii() || profile.len() >= row.profile.len() { return Err(invalid()); }
+                    for (dest, byte) in row.profile.iter_mut().zip(profile.bytes()) { *dest = byte as _; }
+                    let digest = source.dll_sha256();
+                    for (offset, byte) in row.dll_sha256.iter_mut().enumerate() {
+                        *byte = digest.get(2 * offset..2 * offset + 2)
+                            .and_then(|pair| u8::from_str_radix(pair, 16).ok()).ok_or_else(invalid)?;
+                    }
+                    row.profile_version = *profile_version;
+                    row.policy = native::NOTE_POLICY_NATIVE;
+                    native::NOTE_NATIVE
+                }
+            };
+        }
+        Ok(Some(notes))
+    }
+    fn documents<'a>(prepared: &'a PreparedSession, graphs: &'a [crate::canvas::NativeGraph]) -> Vec<Document<'a>> {
+        graphs.iter().zip(&prepared.devices).enumerate().map(|(slot, (graph, device))|
+            Document { slot: slot as u32, graph, sources: &device.live_devices }).collect()
+    }
     /// Prospective admission leaves the current playback and document untouched.
     pub fn validate(&self, prepared: &PreparedSession) -> Result<(), String> {
         self.admit(prepared).map_err(|e|e.message)
@@ -132,13 +299,22 @@ impl Host {
         self.reserve_install_revisions().map_err(|message|AdmissionError{code:native::V4_BAD_FIELD,message})?;
         workspace_limits().map_err(|message|AdmissionError{code:native::V4_FEATURE_DISABLED,message})?;
         let (config,graphs)=self.configuration_workspaces(prepared).map_err(|message|AdmissionError{code:native::V4_BAD_FIELD,message})?;
+        let audio=prepared.schedule.audio_descriptors();
+        if let Some(notes) = Self::native_notes(prepared, &config)? {
+            let documents = Self::documents(prepared, &graphs);
+            let status = with_native_documents(&documents, |rows| unsafe {
+                native::alive_session_validate_prepared_notes_v1(&*config, rows.as_ptr(), rows.len() as u32,
+                    audio.as_ptr(), audio.len() as u32, &notes)
+            }).map_err(|message| AdmissionError { code: native::V4_BAD_SOURCE, message })?;
+            return if status == 0 { Ok(()) } else { Err(AdmissionError { code: status as u32,
+                message: format!("Workspace playback refused the native instrument candidate (status {status})") }) };
+        }
         for (index,graph) in graphs.iter().enumerate() {
             if unsafe{native::alive_session_validate_device_v2(&config.devices[index],graph)}==0 {
                 let device=&prepared.devices[index];let track=&prepared.saved.score.tracks[device.track];
                 return Err(AdmissionError{code:native::V4_GRAPH_REJECTED,message:format!("Track '{}' instance '{}' ({}): {}",track.name,device.instance_id,device.path.display(),native::error())});
             }
         }
-        let audio=prepared.schedule.audio_descriptors();
         if unsafe{native::alive_session_validate_prepared_v4(&*config,graphs.as_ptr(),graphs.len() as u32,audio.as_ptr(),audio.len() as u32)}==0 {
             let mut diagnostic=native::DiagnosticV4::default();unsafe{native::alive_session_diagnostic_v4(&mut diagnostic);}
             return Err(AdmissionError{code:diagnostic.error,message:format!("Workspace playback refused the complete candidate: {} (resource {}, observed {}, limit {}). Reduce simultaneous music or simplify chains.",native::error(),diagnostic.resource,diagnostic.observed,diagnostic.limit)});
@@ -157,10 +333,10 @@ impl Host {
     }
     pub(super) fn install_reserved(&mut self,prepared:PreparedSession,serials:(u64,u64))->Result<(),InstallFailure> {
         let retained = |error| InstallFailure{message:format!("Session apply failed; prior session retained: {error}"),rollback_serial:None};
+        self.cancel_native_panel_preview(None).map_err(retained)?;
         self.reserve_install_revisions().map_err(retained)?;
         let (config,graphs)=self.configuration_workspaces(&prepared).map_err(retained)?;
-        let documents=graphs.iter().zip(&prepared.devices).enumerate().map(|(slot,(graph,device))|
-            Document{slot:slot as u32,graph,sources:&device.live_devices}).collect::<Vec<_>>();
+        let documents=Self::documents(&prepared,&graphs);
         // Every bank is fully constructed before reset, while the prior owners live.
         let mut batch=DocumentBatch::prepare(&documents).map_err(retained)?;
         let prior_owned=self.owned_roots;
@@ -204,7 +380,11 @@ impl Host {
     }
     fn configure(prepared:&PreparedSession,config:&native::ConfigV4)->Result<(),String>{
         let audio=prepared.schedule.audio_descriptors();
-        if unsafe{native::alive_session_configure_v4(config,audio.as_ptr(),audio.len() as u32)}==0{return Err(native::error());}Ok(())
+        if let Some(notes) = Self::native_notes(prepared, config).map_err(|error| error.message)? {
+            let status = unsafe { native::alive_session_configure_notes_v1(config, audio.as_ptr(), audio.len() as u32, &notes) };
+            if status!=0{return Err(format!("Native instrument installation was refused (status {status})"));}
+        } else if unsafe{native::alive_session_configure_v4(config,audio.as_ptr(),audio.len() as u32)}==0{return Err(native::error());}
+        super::drum_rack::install(prepared,config)
     }
     fn restore_install(&mut self,exchange:Option<&mut DocumentExchange>,prior_owned:[bool;16],serial:u64)->Result<(),String>{
         Self::reset_session()?;
@@ -268,8 +448,31 @@ impl Host {
 pub(super) fn workspace_limits()->Result<native::LimitsV4,String>{
     let mut limits=native::LimitsV4::default();
     let required=native::V4_FEATURE_ADMITTED|native::V4_FEATURE_ARRANGEMENT;
-    if unsafe{native::alive_session_limits_v4(native::V4_PROFILE_2X4,&mut limits)}==0||limits.features&required!=required{return Err("Measured MIDI workspace profile 1 is unavailable in this native backend".into());}
+    if unsafe{native::alive_session_limits_v4(PLAYBACK_PROFILE,&mut limits)}==0||limits.features&required!=required{return Err("Measured MIDI workspace profile 1 is unavailable in this native backend".into());}
     Ok(limits)
+}
+
+pub(super) fn native_note_admission(profile: u32, native_roots: usize) -> Result<(), AdmissionError> {
+    let mut limits = native::NoteLimitsV1::default();
+    if unsafe { native::alive_session_note_limits_v1(profile, &mut limits) } != 0
+        || limits.features & native::NOTE_FEATURE_NATIVE_ADMITTED == 0
+        || limits.native_policy != native::NOTE_POLICY_NATIVE
+    {
+        return Err(AdmissionError {
+            code: native::V4_FEATURE_DISABLED,
+            message: "Native instrument note inputs are not admitted by the current Alive playback profile".into(),
+        });
+    }
+    if native_roots > limits.max_native_roots as usize {
+        return Err(AdmissionError {
+            code: native::V4_WORK_LIMIT,
+            message: format!(
+                "This playback profile supports at most {} native instruments",
+                limits.max_native_roots
+            ),
+        });
+    }
+    Ok(())
 }
 
 fn layout(value: &str) -> u32 { match value { "stereo" => 2, "mono" => 1, _ => 0 } }
