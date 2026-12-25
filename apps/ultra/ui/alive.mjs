@@ -381,6 +381,11 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
   $('scene-controls').addEventListener('scroll',sceneScroll);$('session-workspace').addEventListener('scroll',sessionScroll);$('session-workspace').addEventListener('wheel',sessionWheel,{passive:false});
   win?.addEventListener('resize',dismissTrackMenus);
   const globalWidth=event=>{for(const view of trackViews)if(!trackWidths.has(view.row.dataset.trackId))view.resize.setAttribute('aria-valuenow',event.target.value);};$('track-width').addEventListener('input',globalWidth);
+  const openTrackDetail=event=>{
+    if(event.target?.closest?.('.track-name,.timeline-track-name'))workspace.openDevices();
+    if(event.target?.closest?.('[data-placement-id]'))workspace.openClip();
+  };
+  $('workspace-shell').addEventListener('dblclick',openTrackDetail);
   const closeTrackMenus=event=>{for(const view of trackViews)if(view.inspector.open&&!view.inspector.contains(event.target))view.inspector.open=false;};doc.addEventListener('pointerdown',closeTrackMenus,true);
   function buildSlots(bank,track,index){
     const slots=make('div','clip-slots'),actions=make('div','clip-bank-actions');slots.setAttribute('aria-label',`${track.name} clip slots`);slots.addEventListener('scroll',event=>syncSlots(event.currentTarget));slotScrollers.push(slots);bank.append(slots,actions);
@@ -390,7 +395,8 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
       choose.title=c?.name??`Empty slot ${slot+1}. ${track.chain?.kind==='audio'?'Double-click to import a WAV file.':'Double-click to create a one-bar MIDI clip (Ctrl+Shift+M).'}`;
       choose.addEventListener('dblclick',guard(async()=>{
         const current=model.document().tracks[selected],key=`${track.id}:${slot}`;
-        if(current?.id!==track.id||slotOf(current)!==slot||current.slots[slot]||creatingSlots.has(key))return;
+        if(current?.id!==track.id||slotOf(current)!==slot||creatingSlots.has(key))return;
+        if(current.slots[slot]){workspace.openClip();return;}
         creatingSlots.add(key);try{await clipEdit({kind:'create',trackId:track.id,slot});}finally{creatingSlots.delete(key);}
       }));
       decorate(launch,'play','Launch',{only:true});
@@ -854,10 +860,7 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
     const document=editorDocument();if(!document)return;
     const selectionScope=JSON.stringify([snapshot.generation,document.tracks[selected]?.id,selectedClip()?.id,sourceSelection]);if(selectionScope!==clipSelectionScope){clipSelectionScope=selectionScope;clipTimeSelection=null;regionPreview=null;}
     previewFailure=snapshot.midi?.previewError===4?'Preview reached the playback work allowance. Release the key and try again.':snapshot.midi?.previewError&&snapshot.midi.previewError!==6?'Preview was refused by native playback.':'';renderNotice();
-    const selectedInstrument=instrumentOf(document.tracks[selected]);
     const previewAvailable=!!snapshot.capabilities?.midiPreview;
-    const instrumentManifest=instanceView(selectedInstrument?.instanceId)?.manifest;
-    workspace.setNativePanelVisible(!!instrumentManifest?.drumRack||instrumentManifest?.noteInput?.kind==='nativeInstrument');
     audition.configure({generation:snapshot.generation,preparationRevision:snapshot.preparationRevision,trackId:document.tracks[selected]?.id,sourceId:sourceOf()?.id,available:previewAvailable});
     clipView?.preview({enabled:audition.enabled(),available:previewAvailable,reason:snapshot.capabilities?.midiUnavailableReason});
     if(masterGeneration!==snapshot.generation){const canceled=masterGeneration!==null&&(!!masterIntent||masterPendingReset);masterGeneration=snapshot.generation;masterIntent=masterReceipt=null;masterPendingReset=false;masterStatus=canceled?'Master pending intent canceled on session change.':'';masterError=false;masterProducer.setGeneration(snapshot.generation);if(canceled)notice(masterStatus,false,'master');else if(noticeOwner==='master')notice('Master state refreshed for this session.',false,'master');}
@@ -1005,6 +1008,6 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
   }
   if(invoke)win.setTimeout(pollMeasurements,1000);
   if(invoke){enqueue(refresh,true).then(()=>notice('Ready. Select a clip to edit notes or automation.')).catch(()=>{});win.setTimeout(poll,80);}else notice('Open the native app with bash apps/alive/run.sh. This page does not synthesize audio.',true);
-  return{model,refresh,dispose(){disposed=true;clearTimeout(scrollFadeTimer);audioDetails.removeEventListener('toggle',audioExpanded);win?.removeEventListener('resize',dismissTrackMenus);doc.removeEventListener('pointerdown',closeTrackMenus,true);$('track-width').removeEventListener('input',globalWidth);$('scene-controls').removeEventListener('scroll',sceneScroll);$('session-workspace').removeEventListener('scroll',sessionScroll);$('session-workspace').removeEventListener('wheel',sessionWheel);for(const [key,cached]of rackCache)discardRack(key,cached);deviceOverview.dispose();audition.dispose();win?.removeEventListener('blur',releaseAudition);deviceDrop.dispose();browser.dispose();commandMenus.dispose();displayOptions.dispose();transportOptions.dispose();masterProducer.dispose();workspace.dispose();timeline?.dispose();clipView.dispose();win?.removeEventListener('blur',cancelGesture);unlisten?.();doc.removeEventListener('keydown',keydown);}};
+  return{model,refresh,dispose(){disposed=true;$('workspace-shell').removeEventListener('dblclick',openTrackDetail);clearTimeout(scrollFadeTimer);audioDetails.removeEventListener('toggle',audioExpanded);win?.removeEventListener('resize',dismissTrackMenus);doc.removeEventListener('pointerdown',closeTrackMenus,true);$('track-width').removeEventListener('input',globalWidth);$('scene-controls').removeEventListener('scroll',sceneScroll);$('session-workspace').removeEventListener('scroll',sessionScroll);$('session-workspace').removeEventListener('wheel',sessionWheel);for(const [key,cached]of rackCache)discardRack(key,cached);deviceOverview.dispose();audition.dispose();win?.removeEventListener('blur',releaseAudition);deviceDrop.dispose();browser.dispose();commandMenus.dispose();displayOptions.dispose();transportOptions.dispose();masterProducer.dispose();workspace.dispose();timeline?.dispose();clipView.dispose();win?.removeEventListener('blur',cancelGesture);unlisten?.();doc.removeEventListener('keydown',keydown);}};
 }
 if(globalThis.document)mountAlive();

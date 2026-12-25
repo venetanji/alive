@@ -20,7 +20,7 @@ for(const size of [{width:800,height:600},{width:1280,height:800},{width:1440,he
   await page.setViewportSize(size);await openSession(page,{deviceSurfaceHeight:169});await page.locator('#detail-devices').click();await page.locator('#detail-clip').click();
   await expect(page.locator('#device-detail > .chain-section > .section-heading')).toBeHidden();
   const card=page.locator('.chain-device').first(),surface=card.locator('.presentation-surface');
-  expect((await page.locator('#device-detail').boundingBox()).height).toBe(224);
+  expect((await page.locator('#device-detail').boundingBox()).height).toBe(200);
   expect(await surface.evaluate(e=>[e.offsetWidth,e.offsetHeight])).toEqual([640,169]);
   for(const selector of ['#device-detail','#chain','.device-controls','.presentation-viewport']){
     const node=selector.startsWith('.')?card.locator(selector):page.locator(selector);
@@ -51,7 +51,7 @@ for(const size of [{width:800,height:600},{width:1280,height:800},{width:1440,he
   await reopen(panels==='both'?450:270);await page.mouse.up();
   await expect(page.locator('#clip-detail'))[panels==='devices'?'toBeHidden':'toBeVisible']();await expect(page.locator('#device-detail'))[panels==='clip'?'toBeHidden':'toBeVisible']();
   await expect(field).toHaveValue(value);expect(await field.evaluate(e=>e===window.retainedLowerField)).toBe(true);
-  if(panels!=='clip')expect((await page.locator('#device-detail').boundingBox()).height).toBe(224);
+  if(panels!=='clip')expect((await page.locator('#device-detail').boundingBox()).height).toBe(200);
   await expect(page.getByRole('button',{name:'Select Pulse slot 1',exact:true})).toHaveAttribute('aria-pressed','true');
   await page.screenshot({path:testInfo.outputPath(`reopened-${panels}-${size.width}.png`)});
   if(panels==='both')await page.locator('#detail-clip').click();await page.locator(panels==='clip'?'#detail-clip':'#detail-devices').click();await expectLowerClosed(page);
@@ -129,10 +129,10 @@ test('piano header exposes real modes and honest unavailable tools without the o
 
 test('fixed Devices divider closes with the keyboard and Help reopens independently',async({page})=>{
   await openSession(page);await page.locator('#detail-devices').click();await page.locator('#detail-clip').click();
-  const handle=page.locator('#detail-resizer');await expect(handle).toHaveAttribute('aria-valuenow','224');await expect(handle).toHaveAttribute('aria-valuemin','224');
+  const handle=page.locator('#detail-resizer');await expect(handle).toHaveAttribute('aria-valuenow','200');await expect(handle).toHaveAttribute('aria-valuemin','200');
   await handle.focus();await handle.press('ArrowDown');await expectLowerClosed(page);await expect(page.locator('#toggle-help')).toHaveAttribute('aria-expanded','false');
   await page.locator('#toggle-help').click();await expect(page.locator('#info-view')).toBeVisible();await expect(page.locator('#clip-detail')).toBeHidden();await expect(page.locator('#device-detail')).toBeHidden();
-  await page.locator('#detail-devices').click();expect((await page.locator('#device-detail').boundingBox()).height).toBe(224);
+  await page.locator('#detail-devices').click();expect((await page.locator('#device-detail').boundingBox()).height).toBe(200);
   expect(await page.evaluate(()=>window.calls.filter(c=>c.name!=='alive_current'))).toEqual([]);
 });
 
@@ -204,7 +204,7 @@ for(const size of [{width:800,height:600},{width:1280,height:800},{width:1440,he
   const check=async()=>{
     const c=await clip.boundingBox(),d=await device.boundingBox(),divider=await page.locator('#detail-resizer').boundingBox();
     expect(Math.abs(d.y-c.y-c.height-divider.height)).toBeLessThanOrEqual(1);
-    expect(d.height).toBe(224);
+    expect(d.height).toBe(200);
     expect(await clip.evaluate(e=>e.scrollHeight-e.clientHeight)).toBeLessThanOrEqual(1);
   };
   await check();await expect(page.locator('.piano-velocity-lane')).toBeInViewport({ratio:1});
@@ -443,9 +443,9 @@ for(const size of [{width:800,height:600},{width:1280,height:800},{width:1440,he
   await page.setViewportSize(size);await openSession(page);
   const clip=page.locator('#clip-detail'),device=page.locator('#device-detail'),help=page.locator('#info-view'),handle=page.locator('#detail-resizer');
   await page.locator('#detail-devices').click();await page.locator('#detail-clip').click();
-  const baseline=await device.boundingBox();expect(baseline.height).toBe(224);
+  const baseline=await device.boundingBox();expect(baseline.height).toBe(200);
   expect((await help.boundingBox()).height).toBe(baseline.height);
-  await expect(handle).toBeVisible();await expect(handle).toHaveAttribute('aria-valuenow','224');await expect(page.locator('#maximize-detail')).toBeDisabled();
+  await expect(handle).toBeVisible();await expect(handle).toHaveAttribute('aria-valuenow','200');await expect(page.locator('#maximize-detail')).toBeDisabled();
   await page.locator('#detail-clip').click();await handle.focus();await handle.press('Home');
   const small=await clip.boundingBox();await handle.press('End');const large=await clip.boundingBox();
   expect(large.height).toBeGreaterThan(small.height);
@@ -459,6 +459,39 @@ for(const size of [{width:800,height:600},{width:1280,height:800},{width:1440,he
   expect(await page.evaluate(()=>window.calls.filter(c=>c.name!=='alive_current'))).toEqual([]);
 });
 
+test('selectors switch editors, triangles stack them and the chain always fits its cards',async({page})=>{
+  await page.setViewportSize({width:1280,height:800});await openSession(page);
+  const clip=page.locator('#clip-detail'),device=page.locator('#device-detail'),handle=page.locator('#detail-resizer');
+  const checkDevice=async()=>{
+    await expect(device).toBeVisible();
+    const row=await device.boundingBox();
+    expect(row.height).toBe(200);
+    for(const card of await page.locator('#chain .chain-device,#chain .chain-drop-tail').all()){
+      const box=await card.boundingBox();
+      expect(box.y-row.y).toBe(5);
+      expect(row.y+row.height-box.y-box.height).toBe(5);
+    }
+  };
+  await handle.press('Home');await handle.press('ArrowUp');
+  const h=(await clip.boundingBox()).height;
+  await page.locator('#footer-track-name').click();await expect(clip).toBeHidden();await checkDevice();
+  await handle.press('ArrowUp');await checkDevice();
+  await page.keyboard.press('Shift+Tab');await expect(device).toBeHidden();expect((await clip.boundingBox()).height).toBe(h);
+  await page.keyboard.press('F12');await checkDevice();
+  await page.locator('#clip-overview').click();await expect(device).toBeHidden();
+  await page.keyboard.press('Control+Alt+4');await checkDevice();await expect(clip).toBeVisible();
+  await page.keyboard.press('Shift+Tab');await expect(clip).toBeFocused();await checkDevice();
+  await page.locator('#footer-track-name').click();await expect(device).toBeFocused();await expect(clip).toBeVisible();
+  await page.locator('#detail-devices').click({modifiers:['Alt']});await expectLowerClosed(page);
+  await page.locator('#detail-clip').click({modifiers:['Alt']});await expect(clip).toBeVisible();await checkDevice();
+  await page.keyboard.press('Control+Alt+3');await expect(clip).toBeHidden();
+  await page.getByRole('button',{name:'Select Pulse slot 1',exact:true}).dblclick();
+  await expect(clip).toBeVisible();await expect(device).toBeHidden();
+  await page.getByRole('button',{name:'Select Pulse track',exact:true}).dblclick();
+  await checkDevice();await expect(clip).toBeHidden();
+  expect(await page.evaluate(()=>window.calls.filter(c=>c.name!=='alive_current'))).toEqual([]);
+});
+
 test('Device-only mode restores its fixed height without forgetting the Clip height or drafts',async({page})=>{
   await page.setViewportSize({width:1280,height:800});await openSession(page);
   const draft=page.getByLabel('Clip name',{exact:true}),handle=page.locator('#detail-resizer');
@@ -467,7 +500,7 @@ test('Device-only mode restores its fixed height without forgetting the Clip hei
   await page.locator('.clip-source-actions > summary').click();
   await draft.fill('Unfinished clip');
   await page.locator('#detail-devices').click();await page.locator('#detail-clip').click();
-  expect((await page.locator('#device-detail').boundingBox()).height).toBe(224);
+  expect((await page.locator('#device-detail').boundingBox()).height).toBe(200);
   await page.locator('#detail-devices').click();await page.locator('#detail-clip').click();
   await expect(handle).toHaveAttribute('aria-valuenow',clipHeight);await expect(draft).toHaveValue('Unfinished clip');
   expect(await page.evaluate(()=>window.calls.filter(c=>c.name!=='alive_current'))).toEqual([]);
@@ -855,7 +888,7 @@ for(const size of [{width:800,height:600},{width:1280,height:800},{width:1440,he
   await page.setViewportSize(size);await openSession(page);await page.locator('#detail-devices').click();
   const shot=name=>page.screenshot({path:testInfo.outputPath(`${name}-${size.width}x${size.height}.png`)});
   await expect(page.getByRole('button',{name:'Select Pulse slot 1',exact:true})).toBeInViewport();
-  expect((await page.locator('#clip-detail').boundingBox()).height).toBeGreaterThanOrEqual(224);await shot('both-default');
+  expect((await page.locator('#clip-detail').boundingBox()).height).toBeGreaterThanOrEqual(200);await shot('both-default');
   await page.locator('#toggle-help').click();await shot('help-hidden');
   await page.locator('#detail-clip').click();await page.locator('#detail-devices').click();await shot('all-lower-hidden');
   await page.locator('#detail-clip').click();await page.locator('#toggle-help').click();const resize=page.getByRole('separator',{name:'Resize detail area',exact:true});await resize.focus();await resize.press('Home');for(let i=0;i<3;i++)await resize.press('Shift+ArrowUp');await shot('clip-short');
@@ -989,7 +1022,7 @@ for(const size of [{width:800,height:600},{width:1280,height:800},{width:1440,he
   expect(a.x).toBe(7);expect(a.x+a.width).toBeLessThanOrEqual(b.x+1);expect(a.y).toBe(b.y);expect(a.height).toBe(b.height);
   await page.locator('#detail-devices').click();
   const lower=await help.boundingBox(),clip=await page.locator('#clip-detail').boundingBox();
-  expect(lower.height).toBe(224);expect(clip.x).toBe(7);expect(clip.y+clip.height).toBeLessThanOrEqual(lower.y+1);
+  expect(lower.height).toBe(200);expect(clip.x).toBe(7);expect(clip.y+clip.height).toBeLessThanOrEqual(lower.y+1);
   await page.screenshot({path:testInfo.outputPath(`help-shown-${size.width}x${size.height}.png`)});
   await toggle.click();await expect(help).toBeHidden();
   await page.screenshot({path:testInfo.outputPath(`help-hidden-${size.width}x${size.height}.png`)});
@@ -1092,7 +1125,7 @@ test('Devices and Master retain the fixed lower row without changing musical sta
   await page.locator('#detail-clip').click();
   for(const [button,content] of [['#detail-devices','#device-detail'],['#master-select-session','#master-detail']]){
     await page.locator(button).click();await expect(page.getByRole('button',{name:'Maximize detail',exact:true})).toBeDisabled();
-    await expect(page.locator(content)).toBeVisible();expect((await page.locator(content).boundingBox()).height).toBe(224);
+    await expect(page.locator(content)).toBeVisible();expect((await page.locator(content).boundingBox()).height).toBe(200);
     await expect(page.locator('#detail-resizer'))[content==='#master-detail'?'toBeHidden':'toBeVisible']();
     await expect(page.locator('#stop')).toBeInViewport();await expect(page.locator('#show-audio')).toBeInViewport();
     await expect(page.locator('#session-workspace')).toBeVisible();

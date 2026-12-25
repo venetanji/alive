@@ -12,8 +12,8 @@ export const COMMANDS=[
   {menu:'Playback',label:'Loop',target:'loop',help:'Toggle the transport loop.'},
   {menu:'Playback',label:'Return all to Arrangement',target:'return-all',help:'Return all tracks to Arrangement when the native session supports it.'},
   {menu:'View',label:'Toggle Browser',target:'toggle-browser',help:'Show or hide the Browser.'},
-  {menu:'View',label:'Toggle Clip',target:'detail-clip',help:'Show or hide the Clip editor.'},
-  {menu:'View',label:'Toggle Devices',target:'detail-devices',help:'Show or hide the Device editor.'},
+  {menu:'View',label:'Toggle Clip',target:'detail-clip',shortcut:'Ctrl+Alt+3',help:'Show or hide the Clip editor.'},
+  {menu:'View',label:'Toggle Devices',target:'detail-devices',shortcut:'Ctrl+Alt+4',help:'Show or hide the Device editor.'},
   {menu:'Navigate',label:'Focus Session',target:'view-session',focus:'session-workspace',help:'Switch to and focus Session.'},
   {menu:'Navigate',label:'Focus Arrangement',target:'view-arrangement',focus:'arrangement-workspace',help:'Switch to and focus Arrangement.'},
   {menu:'Options',label:'Audio settings',target:'show-audio',help:'Open the native audio settings.'},
@@ -28,10 +28,11 @@ export const COMMANDS=[
 const NATIVE_TARGETS=new Set(['new','open','save','save-as','quit','undo','redo','insert-audio-track','insert-midi-track','add-track','add-effect','start','stop','loop','return-all','show-audio']);
 
 export function shortcutCommand(event,{native=true}={}){
-  if(event.defaultPrevented||event.repeat||event.altKey||event.target?.isContentEditable||event.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))return null;
+  if(event.defaultPrevented||event.repeat||event.target?.isContentEditable||event.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))return null;
   const mod=(event.ctrlKey||event.metaKey),key=event.key?.toLowerCase();
   // Browser and OS command chords remain owned by the browser in preview.
   if(mod&&!native)return null;
+  if(event.altKey)return mod&&!event.shiftKey?COMMANDS.find(item=>item.shortcut==='Ctrl+Alt+'+key)?.target??null:null;
   const chord=mod?'Ctrl+'+(event.shiftKey?'Shift+':'')+key?.toUpperCase():event.code==='Space'&&!event.shiftKey?'Space':event.key==='?'?'?':null;
   const command=COMMANDS.find(item=>item.shortcut===chord);
   if(chord==='Space'&&event.target?.closest?.('button,summary,a,[role]'))return null;

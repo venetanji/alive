@@ -57,7 +57,7 @@
 
 /* Devices have their own intrinsic size. The chain scrolls as a unit. */
 #device-detail .chain-device:has(:is(.drum-rack-panel,.alive-electric-panel,.alive-tension-panel)){
-  flex:none;align-self:flex-start;height:190px;border-radius:var(--panel-radius);
+  flex:none;align-self:flex-start;border-radius:var(--panel-radius);
   overflow:hidden;border:2px solid #6b6b6b;background:#565656;
 }
 #device-detail .chain-device.selected:has(:is(.drum-rack-panel,.alive-electric-panel,.alive-tension-panel)){border-color:#91aeb5}

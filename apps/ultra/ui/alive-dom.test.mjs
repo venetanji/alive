@@ -115,15 +115,19 @@ test('drop rechecks admission after an otherwise valid drag starts',async()=>{
   await page.doc.fire('drop',{target,dataTransfer});assert.equal(loaded.length,0);assert.match(errors[0],/qualification changed/);drop.dispose();
 });
 
-test('plain Tab navigates workspaces while controls and modified Tab keep native focus navigation',async()=>{
+test('Tab switches workspaces, Shift+Tab switches editors and text controls keep native navigation',async()=>{
   const page=dom('./alive.html'),native=backend(workspaceState()),view=mountAlive({...page,invoke:native.invoke});await settle();
   let prevented=0;const tab=extra=>page.doc.fire('keydown',{key:'Tab',preventDefault(){prevented++;},...extra});
   await tab({target:page.ids.get('session-workspace')});assert.equal(page.ids.get('arrangement-workspace').hidden,false);assert.equal(prevented,1);
   for(const tag of ['input','select','textarea','button','summary'])await tab({target:page.doc.createElement(tag)});
   const role=page.doc.createElement('div');role.setAttribute('role','slider');await tab({target:role});
   const editable=page.doc.createElement('span');editable.setAttribute('contenteditable','true');await tab({target:editable});
-  for(const key of ['shiftKey','ctrlKey','altKey','metaKey'])await tab({target:page.ids.get('session-workspace'),[key]:true});
+  await tab({target:page.doc.createElement('input'),shiftKey:true});
+  for(const key of ['ctrlKey','altKey','metaKey'])await tab({target:page.ids.get('session-workspace'),[key]:true});
   assert.equal(prevented,1);assert.equal(page.ids.get('arrangement-workspace').hidden,false);
+  await tab({target:page.ids.get('arrangement-workspace'),shiftKey:true});
+  assert.equal(prevented,2);assert.equal(page.ids.get('device-detail').hidden,false);
+  assert.equal(page.ids.get('clip-detail').hidden,true);
   await tab({target:page.ids.get('arrangement-workspace')});assert.equal(page.ids.get('session-workspace').hidden,false);view.dispose();
 });
 test('repeated view navigation preserves playing pending receipts, score, clip, instance and editor lifecycle',async()=>{

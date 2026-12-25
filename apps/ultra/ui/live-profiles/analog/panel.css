@@ -81,7 +81,7 @@
 
 /* Keep the installed device at its native aspect ratio in the chain. */
 #device-detail .chain-device:has(.alive-analog-panel){
-  width:707px;min-width:707px;max-width:none;height:210px;border:2px solid #a4b5bf;
+  width:707px;min-width:707px;max-width:none;border:2px solid #a4b5bf;
   border-radius:var(--panel-radius);overflow:hidden;background:#a0a4ae;
 }
 #device-detail .chain-device:has(.alive-analog-panel) .device-card-header{background:#b7bac2;color:#171b24}

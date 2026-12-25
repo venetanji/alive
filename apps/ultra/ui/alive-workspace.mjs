@@ -1,15 +1,14 @@
 // Workspace navigation owns only presentation. Native state and editor nodes stay mounted.
 export function mountWorkspace({doc,win,onNavigate=()=>{}}){
   const $=id=>doc.getElementById(id);
-  const detailGap=5;
-  let deviceHeight=224;
+  // One rail for every chain. Only the editor above it may grow or shrink.
+  const detailGap=5,deviceHeight=190+2*detailGap;
   let view='session',detail='clip',previousDetail='clip',expanded=true,browser=true,height=310,resize=null,browserWidth=334,browserResize=null,mixer=true;
   let clipOpen=true,deviceOpen=false,masterOpen=false,previousPanels=null,lowerPanels={clip:true,devices:false};
   let requestedHeight=height,maximized=false,manualHeight=false,lowerCollapsed=false;
   let requestedBrowserWidth=browserWidth;
   const handle=$('detail-resizer'),shell=$('workspace-shell');
   const parked=new Map(),scopedDrafts=new Map();
-  const detailRoot=()=>$(detail==='clip'?'clip-detail':detail==='master'?'master-detail':'device-detail');
   const maxBrowserWidth=()=>Math.max(180,Math.min(win?.innerWidth<=1000?290:420,(shell.clientWidth||900)-440));
   const detailBudget=()=>shell.clientHeight-($('detail-panel').getBoundingClientRect().height-$('detail-content').getBoundingClientRect().height);
   const workspaceMinimum=()=>{
@@ -24,7 +23,7 @@ export function mountWorkspace({doc,win,onNavigate=()=>{}}){
     return Math.max(minimum,Math.ceil(minHeight(header)+minHeight(bank)+(mixer?minHeight(rack):0)+Math.max(0,session.offsetHeight-session.clientHeight)));
   };
   const clipVisible=()=>expanded&&clipOpen&&!masterOpen;
-  const minHeight=()=>224;
+  const minHeight=()=>deviceHeight;
   const maxHeight=()=>Math.max(minHeight(),detailBudget()-(deviceOpen?deviceHeight+detailGap:0));
   const fitHeight=()=>{
     if(!clipVisible()){height=deviceHeight;maximized=false;return;}
@@ -49,7 +48,10 @@ export function mountWorkspace({doc,win,onNavigate=()=>{}}){
   // then publish a suppressed change only on a later user change or blur.
   const change=event=>{const state=parked.get(event.target);if(!state)return;if(!state.visible){state.changed=true;event.stopImmediatePropagation();}else parked.delete(event.target);};
   const blur=event=>{const state=parked.get(event.target);if(state&&!state.visible){event.stopImmediatePropagation();return;}if(!state?.visible)return;parked.delete(event.target);if(state.changed)event.target.dispatchEvent(new win.Event('change',{bubbles:true}));};
-  const focus=event=>{const state=parked.get(event.target);if(state?.resumeOnFocus)state.visible=true;};
+  const focus=event=>{
+    if(event.target.closest?.('#clip-detail'))detail='clip';
+    if(event.target.closest?.('#device-detail'))detail='devices';
+    const state=parked.get(event.target);if(state?.resumeOnFocus)state.visible=true;};
   doc.addEventListener('change',change,true);doc.addEventListener('blur',blur,true);doc.addEventListener('focus',focus,true);
   function paint(){
     if(expanded&&!masterOpen&&(clipOpen||deviceOpen))lowerPanels={clip:clipOpen,devices:deviceOpen};
@@ -91,15 +93,44 @@ export function mountWorkspace({doc,win,onNavigate=()=>{}}){
   function navigate(name){cancelResize();if(maximized){maximized=false;fitHeight();}const changed=name!==view;if(changed){park($(view+'-workspace'));if(view==='arrangement')park($('timeline-inspector'));}view=name;paint();fitHeight();paint();if(changed)onNavigate(name);}
   for(const name of ['session','arrangement'])$('view-'+name).addEventListener('click',()=>navigate(name));
   // A pointer navigation must not blur an unfinished field and publish its change.
-  for(const id of ['view-session','view-arrangement','toggle-browser','toggle-detail','maximize-detail','detail-clip','detail-devices'])$(id).addEventListener('pointerdown',event=>event.preventDefault());
-  for(const name of ['clip','devices'])$('detail-'+name).addEventListener('click',()=>{
-    cancelResize();lowerCollapsed=false;if(masterOpen){masterOpen=false;expanded=false;}
-    const wasExpanded=expanded,wasOpen=name==='clip'?clipOpen:deviceOpen;
-    if(wasExpanded&&wasOpen)park($(name==='clip'?'clip-detail':'device-detail'));
-    if(!wasExpanded){clipOpen=false;deviceOpen=false;}
-    const next=!wasExpanded||!wasOpen;if(name==='clip')clipOpen=next;else deviceOpen=next;
-    detail=name;expanded=clipOpen||deviceOpen;if(!expanded){lowerCollapsed=true;maximized=false;}paint();fitHeight();paint();
-  });
+  for(const id of ['view-session','view-arrangement','toggle-browser','toggle-detail','maximize-detail','detail-clip','detail-devices','clip-overview','footer-track-name'])$(id).addEventListener('pointerdown',event=>event.preventDefault());
+  // The selectors switch editors. The adjacent triangles independently
+  // expand or close each row, so the user can explicitly stack the two.
+  function showPanels(clip,devices,active){
+    cancelResize();
+    if(expanded){
+      if(masterOpen)park($('master-detail'));
+      else {
+        if(clipOpen&&!clip)park($('clip-detail'));
+        if(deviceOpen&&!devices)park($('device-detail'));
+      }
+    }
+    masterOpen=false;clipOpen=clip;deviceOpen=devices;
+    detail=active;expanded=clip||devices;lowerCollapsed=!expanded;
+    if(!clip)maximized=false;
+    paint();fitHeight();paint();
+  }
+  function selectPanel(name,focusPanel=false){
+    const both=expanded&&!masterOpen&&clipOpen&&deviceOpen;
+    showPanels(both||name==='clip',both||name==='devices',name);
+    if(focusPanel)$(name==='clip'?'clip-detail':'device-detail').focus({preventScroll:true});
+  }
+  function togglePanel(name,both=false){
+    const visible=expanded&&!masterOpen;
+    if(both){
+      const open=!(visible&&(name==='clip'?clipOpen:deviceOpen));
+      showPanels(open,open,name);
+      return;
+    }
+    const clip=(visible&&clipOpen)!==(name==='clip');
+    const devices=(visible&&deviceOpen)!==(name==='devices');
+    showPanels(clip,devices,clip===devices?name:clip?'clip':'devices');
+  }
+  for(const name of ['clip','devices']){
+    const selector=$(name==='clip'?'clip-overview':'footer-track-name');
+    selector.addEventListener('click',()=>selectPanel(name,true));
+    $('detail-'+name).addEventListener('click',event=>togglePanel(name,event.altKey));
+  }
   $('toggle-browser').addEventListener('click',()=>{browser=!browser;paint();});
   $('toggle-mixer').addEventListener('click',()=>{preserveFocused();mixer=!mixer;paint();fitHeight();paint();});
   $('toggle-detail').addEventListener('click',()=>{cancelResize();if(expanded)collapseLower();else reopenLower();});
@@ -138,16 +169,19 @@ export function mountWorkspace({doc,win,onNavigate=()=>{}}){
   const interactive='input,select,textarea,button,summary,a,[contenteditable],[role]';
   const keydown=event=>{
     if(event.key==='Escape'){cancelResize();cancelBrowserResize();return;}
-    if(event.defaultPrevented||event.key!=='Tab'||event.shiftKey||event.ctrlKey||event.altKey||event.metaKey||event.target?.closest?.(interactive))return;
+    if(event.defaultPrevented||doc.querySelector?.('dialog[open],[aria-modal="true"]:not([hidden])'))return;
+    const swap=event.key==='F12'&&!event.shiftKey||event.key==='Tab'&&event.shiftKey;
+    if(swap&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&!event.target?.closest?.('input,textarea,select,[contenteditable]')){
+      event.preventDefault();
+      if(!event.repeat)selectPanel(detail==='clip'?'devices':'clip',true);
+      return;
+    }
+    if(event.key!=='Tab'||event.shiftKey||event.ctrlKey||event.altKey||event.metaKey||event.target?.closest?.(interactive))return;
     event.preventDefault();navigate(view==='session'?'arrangement':'session');
     $(view+'-workspace').focus();
   };
   // Restoring a parked field can focus it mid-drag; divider Escape takes priority.
   const cancelGestureKey=event=>{if(event.key==='Escape'&&(resize||browserResize)){event.preventDefault();event.stopImmediatePropagation();cancelResize();cancelBrowserResize();}};
   const fit=()=>{cancelResize();cancelBrowserResize();browserWidth=Math.min(requestedBrowserWidth,maxBrowserWidth());fitHeight();paint();};doc.addEventListener('keydown',cancelGestureKey,true);doc.addEventListener('keydown',keydown);win?.addEventListener('blur',cancelResize);win?.addEventListener('resize',fit);paint();if(win?.innerHeight)fit();
-  return{setNativePanelVisible(visible){
-    const desired=visible?288:224;
-    if(deviceHeight===desired)return;
-    deviceHeight=desired;fitHeight();paint();
-  },refreshLayout:fit,preserves:element=>parked.has(element),uncommitted,discardPreserved,resetPreserved,stashPreserved,recallPreserved,park,restore,preserveFocused,openMaster(){if(!masterOpen){previousDetail=detail;previousPanels={clip:clipOpen,devices:deviceOpen,expanded,lowerCollapsed};if(expanded){park($('clip-detail'));park($('device-detail'));}}lowerCollapsed=false;masterOpen=true;detail='master';expanded=true;paint();},returnMusic(){if(masterOpen){park($('master-detail'));masterOpen=false;clipOpen=previousPanels?.clip??true;deviceOpen=previousPanels?.devices??false;detail=previousDetail;expanded=previousPanels?.expanded??true;lowerCollapsed=previousPanels?.lowerCollapsed??false;paint();fitHeight();paint();}},openDevices(){lowerCollapsed=false;masterOpen=false;deviceOpen=true;detail='devices';expanded=true;paint();fitHeight();paint();},openClip(){lowerCollapsed=false;masterOpen=false;clipOpen=true;detail='clip';expanded=true;paint();fitHeight();paint();},dispose(){$('toggle-help')?.removeEventListener('click',restoreHelp,true);doc.removeEventListener('keydown',cancelGestureKey,true);doc.removeEventListener('keydown',keydown);doc.removeEventListener('change',change,true);doc.removeEventListener('blur',blur,true);doc.removeEventListener('focus',focus,true);resetPreserved();win?.removeEventListener('blur',cancelResize);win?.removeEventListener('resize',fit);}};
+  return{refreshLayout:fit,preserves:element=>parked.has(element),uncommitted,discardPreserved,resetPreserved,stashPreserved,recallPreserved,park,restore,preserveFocused,openMaster(){if(!masterOpen){previousDetail=detail;previousPanels={clip:clipOpen,devices:deviceOpen,expanded,lowerCollapsed};if(expanded){park($('clip-detail'));park($('device-detail'));}}lowerCollapsed=false;masterOpen=true;detail='master';expanded=true;paint();},returnMusic(){if(masterOpen){park($('master-detail'));masterOpen=false;clipOpen=previousPanels?.clip??true;deviceOpen=previousPanels?.devices??false;detail=previousDetail;expanded=previousPanels?.expanded??true;lowerCollapsed=previousPanels?.lowerCollapsed??false;paint();fitHeight();paint();}},openDevices(){selectPanel('devices');},openClip(){selectPanel('clip');},dispose(){$('toggle-help')?.removeEventListener('click',restoreHelp,true);doc.removeEventListener('keydown',cancelGestureKey,true);doc.removeEventListener('keydown',keydown);doc.removeEventListener('change',change,true);doc.removeEventListener('blur',blur,true);doc.removeEventListener('focus',focus,true);resetPreserved();win?.removeEventListener('blur',cancelResize);win?.removeEventListener('resize',fit);}};
 }
