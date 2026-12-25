@@ -1,8 +1,9 @@
+import {encodeCatalog,writePrivate} from './preset-catalog.mjs';
 import {execFile} from 'node:child_process';
-import {createHash, randomUUID} from 'node:crypto';
-import {mkdir, realpath, rename, rm, writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {realpath} from 'node:fs/promises';
 import {homedir} from 'node:os';
-import {dirname, join, resolve} from 'node:path';
+import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs, promisify} from 'node:util';
 import {readElectricModelElement} from '../ui/live-profiles/electric/default-model.mjs';
@@ -36,18 +37,6 @@ function importPreset(record, factory) {
     source: {name, category, path: record.path, xmlSha256: record.xmlSha256,
       savedPerNotePitchBendRange: values.get('PerNotePitchBendRange')},
   };
-}
-
-async function writePrivate(path, contents) {
-  const folder = dirname(path);
-  const partial = join(folder, `.electric-${randomUUID()}.tmp`);
-  await mkdir(folder, {recursive: true, mode: 0o700});
-  try {
-    await writeFile(partial, contents, {mode: 0o600, flag: 'wx'});
-    await rename(partial, path);
-  } finally {
-    await rm(partial, {force: true});
-  }
 }
 
 function makeDevice(values) {
@@ -133,7 +122,7 @@ async function main() {
     || a.preset.name.localeCompare(b.preset.name, 'en'));
   entries.unshift(factoryEntry);
   const {version, profile} = electricIdentity;
-  const catalog = JSON.stringify({version, profile, presets: entries.map(entry => entry.preset)}) + '\n';
+  const catalog = encodeCatalog({version, profile, presets: entries.map(entry => entry.preset)});
   report.sources = entries.map(entry => entry.source);
   report.catalogSha256 = createHash('sha256').update(catalog).digest('hex');
   if (devicePath) {

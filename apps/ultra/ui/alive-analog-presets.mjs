@@ -1,3 +1,5 @@
+import {librarySearch} from './alive-library-search.mjs';
+
 const analog='live12-analog-v1';
 const instruments=new Map([[analog,'Analog'],['live12-electric-v1','Electric'],['live12-tension-v1','Tension']]);
 // Live does not serialize the four envelope display toggles or the dummy pitch range.
@@ -12,7 +14,7 @@ export function nativeInput(manifest){
   return input?.kind==='nativeInstrument'&&instruments.has(input.profile)&&input.profileVersion===1?input:null;
 }
 
-export function createAnalogLibrary(invoke){
+export function createAnalogLibrary(invoke,loadRows=profile=>invoke('alive_analog_presets',profile===analog?{}:{profile})){
   const libraries=new Map();
   function forProfile(profile){
     if(!instruments.has(profile))throw Error('Unknown instrument preset library.');
@@ -22,7 +24,7 @@ export function createAnalogLibrary(invoke){
         invalidate(){request=null;},
         load(){
           if(!request){
-            const current=invoke('alive_analog_presets',profile===analog?{}:{profile}).then(rows=>{
+            const current=loadRows(profile).then(rows=>{
               if(request===current)presets=rows;return rows;
             }).catch(error=>{if(request===current)request=null;throw error;});
             request=current;
@@ -71,8 +73,8 @@ export function mountAnalogPresetPicker({doc,library,apply,onError}){
     if(preset&&!pending)Promise.resolve(apply(preset)).catch(onError);
   }
   function paint(){
-    const terms=search.value.trim().toLocaleLowerCase().split(/\s+/);
-    const matches=rows.filter(p=>terms.every(t=>(p.name+' '+p.category).toLocaleLowerCase().includes(t)));
+    const include=librarySearch(search.value);
+    const matches=rows.filter(p=>include(p.name+' '+p.category));
     const pages=Math.ceil(matches.length/pageSize);
     page=Math.max(0,Math.min(page,pages-1));
     previous.disabled=page===0;next.disabled=page+1>=pages;

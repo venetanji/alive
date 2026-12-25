@@ -1,7 +1,7 @@
 //! Locally imported Live presets. The session persists the selected state itself.
 use crate::canvas::{
     device::{HostManifest, HostNoteInput},
-    live_device::{self, Profile, PROFILE, ELECTRIC, TENSION},
+    live_device::{self, Profile, ELECTRIC, PROFILE, TENSION},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,7 +12,7 @@ use std::{
 };
 
 #[derive(Deserialize, Serialize)]
-pub(super) struct Preset {
+pub(crate) struct Preset {
     pub name: String,
     pub category: String,
     pub values: Vec<f64>,
@@ -25,11 +25,32 @@ struct Catalog {
     presets: Vec<Preset>,
 }
 
-pub(super) fn factory_node(path: &Path, manifest: &HostManifest) -> Option<(u32, &'static Profile)> {
-    let Some(HostNoteInput::NativeInstrument { node, profile, profile_version: 1, .. }) = &manifest.note_input else { return None };
+pub(super) fn factory_node(
+    path: &Path,
+    manifest: &HostManifest,
+) -> Option<(u32, &'static Profile)> {
+    let Some(HostNoteInput::NativeInstrument {
+        node,
+        profile,
+        profile_version: 1,
+        ..
+    }) = &manifest.note_input
+    else {
+        return None;
+    };
     let profile = live_device::profile(profile).ok()?;
-    let id = match profile.id { PROFILE => "org.alive.analog-test", ELECTRIC => "org.alive.electric", TENSION => "org.alive.tension", _ => return None };
-    if path.file_stem()?.to_str()? != profile.name || manifest.name != profile.name || manifest.id != id { return None; }
+    let id = match profile.id {
+        PROFILE => "org.alive.analog-test",
+        ELECTRIC => "org.alive.electric",
+        TENSION => "org.alive.tension",
+        _ => return None,
+    };
+    if path.file_stem()?.to_str()? != profile.name
+        || manifest.name != profile.name
+        || manifest.id != id
+    {
+        return None;
+    }
     Some((*node, profile))
 }
 
@@ -42,7 +63,10 @@ pub(super) fn installed(profile: &Profile) -> Result<Vec<Preset>, String> {
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute())
                 .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-                .map(|p| p.join("alive/presets").join(format!("{}.json", instrument.to_ascii_lowercase())))
+                .map(|p| {
+                    p.join("alive/presets")
+                        .join(format!("{}.json", instrument.to_ascii_lowercase()))
+                })
         });
     let Some(path) = path else {
         return Ok(Vec::new());
@@ -64,13 +88,14 @@ pub(super) fn installed(profile: &Profile) -> Result<Vec<Preset>, String> {
     if catalog.version != 1
         || catalog.profile != profile.id
         || catalog.presets.len() > 2048
-        || !catalog
-            .presets
-            .first()
-            .is_some_and(|p| (p.name == "Factory Default" && p.category == "Defaults")
-                || (profile.id == TENSION && p.name == "Alive Init" && p.category == "Alive"))
+        || !catalog.presets.first().is_some_and(|p| {
+            (p.name == "Factory Default" && p.category == "Defaults")
+                || (profile.id == TENSION && p.name == "Alive Init" && p.category == "Alive")
+        })
     {
-        return Err(format!("Unsupported {instrument} preset catalog or missing default"));
+        return Err(format!(
+            "Unsupported {instrument} preset catalog or missing default"
+        ));
     }
     let mut names = HashSet::new();
     for p in &catalog.presets {
@@ -79,7 +104,10 @@ pub(super) fn installed(profile: &Profile) -> Result<Vec<Preset>, String> {
             .any(|s| s.trim().is_empty() || s.len() > 512)
             || !names.insert((&p.category, &p.name))
             || p.values.len() != profile.count()
-            || p.values.iter().enumerate().any(|(i,&v)| !profile.value_valid(i,v))
+            || p.values
+                .iter()
+                .enumerate()
+                .any(|(i, &v)| !profile.value_valid(i, v))
         {
             return Err(format!(
                 "Invalid {instrument} preset in {} / {}",
@@ -88,4 +116,12 @@ pub(super) fn installed(profile: &Profile) -> Result<Vec<Preset>, String> {
         }
     }
     Ok(catalog.presets)
+}
+
+#[tauri::command]
+pub(crate) async fn live_device_presets(profile: String) -> Result<Vec<Preset>, String> {
+    let profile = live_device::profile(&profile)?;
+    tauri::async_runtime::spawn_blocking(move || installed(profile))
+        .await
+        .map_err(|e| e.to_string())?
 }

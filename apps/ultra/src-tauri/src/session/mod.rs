@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 mod prepare;
 mod native_sources;
-mod analog_presets;
+pub(crate) mod analog_presets;
 pub(crate) mod drum_rack;
 mod master;
 mod launch;

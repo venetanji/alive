@@ -58,4 +58,28 @@ test('imports factory first, uses the explicit seed for unrepresented slots and 
   assert.match(report.omitted[0].reason,/PitchBendRange/);
   assert.ok(report.omitted.some(({reason})=>/Unsupported Ableton XML major version/.test(reason)));
   assert.ok(report.omitted.some(({reason})=>/DTD/.test(reason)));
+
+  const branch=value=>`<InstrumentBranchPreset><DevicePresets><AbletonDevicePreset><Device>${value.match(/<UltraAnalog>.*<\/UltraAnalog>/)[0]}</Device></AbletonDevicePreset></DevicePresets></InstrumentBranchPreset>`;
+  const rack=`<Ableton MajorVersion="5"><GroupDevicePreset><BranchPresets>${branch(preset(.5))}${branch(preset(.25))}</BranchPresets></GroupDevicePreset></Ableton>`;
+  await writeFile(join(pack,'Layered.adg'),gzipSync(rack));
+  await run(process.execPath,[script,'--core',core,'--pack',pack,'--user',user,'--seed',seed,'--output',out]);
+  const expanded=JSON.parse(await readFile(out,'utf8')).presets;
+  assert.deepEqual(expanded.filter(row=>row.category==='Rack layers').map(row=>[row.name,row.values[2]]),
+    [['Layered · 1',.5],['Layered · 2',.25]]);
+  assert.deepEqual(expanded.filter(row=>row.category!=='Rack layers'),catalog.presets);
+});
+
+test('catalog bounds and no-op rescans preserve a working destination',async t=>{
+  const {encodeCatalog,writePrivate}=await import('./preset-catalog.mjs');
+  const root=await mkdtemp(join(tmpdir(),'alive-catalog-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const path=join(root,'catalog.json'),row={name:'Preset',category:'Keys',values:[.2]};
+  const data=encodeCatalog({presets:[row]});
+  await writePrivate(path,data);
+  const before=await stat(path);
+  await writePrivate(path,data);
+  assert.equal((await stat(path)).ino,before.ino);
+  assert.throws(()=>encodeCatalog({presets:Array(2049).fill(row)}),/2048/);
+  assert.throws(()=>encodeCatalog({presets:[{...row,name:'ü'.repeat(257)}]}),/512/);
+  assert.equal(await readFile(path,'utf8'),data);
 });

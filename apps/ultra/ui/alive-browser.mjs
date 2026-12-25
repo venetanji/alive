@@ -1,3 +1,5 @@
+import {librarySearch} from './alive-library-search.mjs';
+
 const categories=[['all','All'],['instrument','Instruments'],['drumRack','Drum Racks'],['audioEffect','Audio Effects'],['midiEffect','MIDI Effects'],['source','Project Clips']];
 
 export function deviceAdmissionReason(entry){
@@ -33,8 +35,8 @@ export function browserEntries(bundled=[],document,instances={}){
 }
 
 export function filterEntries(entries,query='',category='all'){
-  const words=String(query).trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  return entries.filter(entry=>(category==='all'||entry.kind===category||category==='drumRack'&&entry.presetProfile==='drum-rack-v1')&&words.every(word=>`${entry.name} ${entry.description??''} ${entry.reason??''}`.toLocaleLowerCase().includes(word)));
+  const matches=librarySearch(query);
+  return entries.filter(entry=>(category==='all'||entry.kind===category||category==='drumRack'&&entry.presetProfile==='drum-rack-v1')&&matches(`${entry.name} ${entry.description??''} ${entry.reason??''}`));
 }
 
 export function mountBrowser({doc,root,onLoad,onSource,onCatalog,onNavigate=()=>{},onDeviceDrag=()=>{},onDragEnd=()=>{}}){

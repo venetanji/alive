@@ -1,3 +1,4 @@
+import {createAnalogLibrary,mountAnalogPresetPicker,applyPresetState} from './alive-analog-presets.mjs';
 import {presetParameters,withDevicePreset} from './canvas-device.mjs';
 import {packageInstrument} from './canvas-instrument.mjs';
 import {mountPresentation} from './canvas-presentation-view.mjs';
@@ -10,13 +11,49 @@ export function mountDevicePanel({doc,win,controller,invoke,beforeOpen=()=>{},dr
   const current=()=>controller.getState().document??controller.getState().patch;
   const surfaceIdentity=state=>JSON.stringify([state.ownerId,state.revision,state.shared?state.revision:state.desiredRevision,(state.document??state.patch).presentation]);
   let identity='',presetsKey='',opened=false,surface=null,host=null,watched=[],freezes=new Set(),invalidated=false,disposed=false,buildVersion=0,staleSurface=false;
+  const liveRoot=$('instrument-live-presets');
+  const library=invoke&&createAnalogLibrary(invoke,profile=>invoke('live_device_presets',{profile}));
+  let livePicker=null;
+  function clearPicker(){
+    livePicker=null;
+    if(liveRoot){liveRoot.replaceChildren();liveRoot.hidden=true;}
+  }
+  function updatePicker(state,patch){
+    const input=patch.device?.midi?.input;
+    if(!liveRoot||!library||!state.shared||input?.kind!=='nativeInstrument'||!controller.readLiveSource){
+      if(livePicker)clearPicker();
+      return;
+    }
+    const {node,profile}=input;
+    const scope=JSON.stringify([state.ownerId,state.revision,node,profile]);
+    if(scope!==livePicker?.scope){
+      clearPicker();
+      const picker=mountAnalogPresetPicker({doc,library:library.forProfile(profile),
+        onError:error=>{if(livePicker?.picker===picker)controller.notice(error);},
+        async apply(preset){
+          const now=controller.getState();
+          if(disposed||!opened||!now.ready||livePicker?.picker!==picker||surface?.hasDraft()||freezes.size)
+            throw Error('The instrument is busy or has changed. Select the preset again.');
+          const {available,expected,reason}=controller.readLiveSource(node);
+          if(!available||expected.ownerLabel!==state.ownerId||expected.runtimeRevision!==state.revision||
+            expected.state.profile!==profile)throw Error(reason||'The native instrument changed.');
+          const result=await controller.commitLiveSource({expected,nextState:applyPresetState(expected.state,preset)});
+          if(livePicker?.picker!==picker)return;
+          if(!['accepted','unchanged'].includes(result.outcome))throw Error(result.reason||'Preset recall failed.');
+          controller.notice(`${preset.name} loaded.`);
+        }});
+      livePicker={scope,picker};liveRoot.replaceChildren(picker.element);liveRoot.hidden=false;
+    }
+    const source=controller.readLiveSource(node);
+    livePicker.picker.update(source.expected?.state,!source.available||!state.ready||!!surface?.hasDraft());
+  }
   function watchInputs(){
     const inputs=[...$('instrument-controls').querySelectorAll('input')].filter(input=>input.commitDraft);
     for(const input of watched)if(!inputs.includes(input))drafts?.forget(input);
     for(const input of inputs)if(!watched.includes(input))drafts?.watch(input,()=>input.hasDraft());
     watched=inputs;
   }
-  function close(){opened=false;panel.hidden=true;$('show-instrument').setAttribute('aria-pressed','false');}
+  function close(){clearPicker();opened=false;panel.hidden=true;$('show-instrument').setAttribute('aria-pressed','false');}
   function open(){beforeOpen();opened=true;panel.hidden=false;$('show-instrument').setAttribute('aria-pressed','true');update(controller.getState());}
   function build(state){
     const version=++buildVersion;staleSurface=false;surface?.dispose();host?.dispose();for(const input of watched)drafts?.forget(input);watched=[];
@@ -35,6 +72,11 @@ export function mountDevicePanel({doc,win,controller,invoke,beforeOpen=()=>{},dr
     $('instrument-instance').disabled=!device||!invoke||state.closing||state.applying;
     $('instrument-package').disabled=state.closing||state.applying;
     for(const id of ['instrument-preset','instrument-recall','instrument-store','instrument-preset-name'])$(id).disabled=!device;
+    updatePicker(state,patch);
+    const nativeOnly=!!livePicker&&!device.parameters.length&&!device.presets.length;
+    for(const key of ['instrument-preset','instrument-store']){
+      const row=$(key).parentElement;if(row?.classList.contains('instrument-presets'))row.hidden=nativeOnly;
+    }
     if(!device)return;
     const newPresets=JSON.stringify(device.presets.map(preset=>preset.name));
     if(presetsKey!==newPresets){const previous=$('instrument-preset').value;$('instrument-preset').replaceChildren(...device.presets.map(preset=>{const option=make('option','',preset.name);option.value=preset.name;return option;}));if(device.presets.some(preset=>preset.name===previous))$('instrument-preset').value=previous;presetsKey=newPresets;}
@@ -56,5 +98,5 @@ export function mountDevicePanel({doc,win,controller,invoke,beforeOpen=()=>{},dr
     $('instrument-preset').value=name;controller.notice(`Stored ${name}. Save the patch to keep this preset.`);
   }));
   $('instrument-instance').addEventListener('click',guard(async()=>{await controller.flush();await invoke('document_instantiate');}));
-  return{open,close,update,captureScope(){return{surface,owner:controller.getState().ownerId,identity:surfaceIdentity(controller.getState()),version:buildVersion};},assertScope(token){if(!disposed&&!token.surface&&!surface&&token.owner===controller.getState().ownerId&&!(controller.getState().document??controller.getState().patch).presentation)return;if(disposed||invalidated||staleSurface||token.surface!==surface||token.version!==buildVersion||token.identity!==surfaceIdentity(controller.getState()))throw Error('Device panel scope changed during preflight.');},captureDrafts:fn=>surface?surface.captureDrafts(fn):fn(),hasDraft:()=>!!surface?.hasDraft(),settleDrafts:async()=>{await surface?.settleDrafts();},freezeEdits(){const token={release:surface?.freezeEdits()};freezes.add(token);let finished=false;const finish=failed=>{if(finished)return;finished=true;freezes.delete(token);token.release?.(failed);};finish.forBarrier=()=>{if(finished)return;freezes.delete(token);token.release?.forBarrier();};return finish;},wouldRebuild:state=>identity!==surfaceIdentity(state)&&!surface?.hasDraft(),isOpen:()=>opened,dispose(){disposed=true;surface?.dispose();host?.dispose();for(const input of watched)drafts?.forget(input);}};
+  return{open,close,update,captureScope(){return{surface,owner:controller.getState().ownerId,identity:surfaceIdentity(controller.getState()),version:buildVersion};},assertScope(token){if(!disposed&&!token.surface&&!surface&&token.owner===controller.getState().ownerId&&!(controller.getState().document??controller.getState().patch).presentation)return;if(disposed||invalidated||staleSurface||token.surface!==surface||token.version!==buildVersion||token.identity!==surfaceIdentity(controller.getState()))throw Error('Device panel scope changed during preflight.');},captureDrafts:fn=>surface?surface.captureDrafts(fn):fn(),hasDraft:()=>!!surface?.hasDraft(),settleDrafts:async()=>{await surface?.settleDrafts();},freezeEdits(){const token={release:surface?.freezeEdits()};freezes.add(token);let finished=false;const finish=failed=>{if(finished)return;finished=true;freezes.delete(token);token.release?.(failed);};finish.forBarrier=()=>{if(finished)return;freezes.delete(token);token.release?.forBarrier();};return finish;},wouldRebuild:state=>identity!==surfaceIdentity(state)&&!surface?.hasDraft(),isOpen:()=>opened,dispose(){clearPicker();disposed=true;surface?.dispose();host?.dispose();for(const input of watched)drafts?.forget(input);}};
 }

@@ -63,4 +63,13 @@ test('imports complete Electric presets and records excluded states privately', 
   assert.deepEqual(patch.nodes[0].params.state.values, catalog.presets[0].values);
   assert.deepEqual(patch.edges, [0, 1].map(channel => ({from: 1, to: 2, outlet: channel, inlet: channel})));
   for (const path of [output, report, device]) assert.equal((await stat(path)).mode & 0o777, 0o600);
+
+  const branch=value=>`<InstrumentBranchPreset><DevicePresets><AbletonDevicePreset><Device>${value.match(/<LoungeLizard>.*<\/LoungeLizard>/)[0]}</Device></AbletonDevicePreset></DevicePresets></InstrumentBranchPreset>`;
+  const rack=`<Ableton MajorVersion="5"><GroupDevicePreset><BranchPresets>${branch(preset({Volume:.5}))}${branch(preset({Volume:.25}))}</BranchPresets></GroupDevicePreset></Ableton>`;
+  await writeFile(join(pack,'Layered.adg'),gzipSync(rack));
+  await run(process.execPath,[script,'--core',core,'--pack',pack,'--user',user,'--report',report,'--output',output]);
+  const expanded=JSON.parse(await readFile(output,'utf8')).presets;
+  assert.deepEqual(expanded.filter(row=>row.category==='Rack layers').map(row=>[row.name,row.values[2]]),
+    [['Layered · 1',.5],['Layered · 2',.25]]);
+  assert.deepEqual(expanded.filter(row=>row.category!=='Rack layers'),catalog.presets);
 });

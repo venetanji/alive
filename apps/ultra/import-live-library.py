@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Inventory installed native artifacts and publish coordinator-qualified devices."""
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
+import gzip
+import io
+import xml.etree.ElementTree as ET
+import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass
 import fcntl
@@ -244,7 +248,67 @@ def classify(path, pe):
     return "support-dll", "no recognized musical-device export boundary"
 
 
-def scan_installation(root, budget):
+PRESET_SUFFIXES = {".adv", ".adg", ".amxd", ".alp"}
+
+
+def inspect_preset(handle, relative, size, budget):
+    """Report model tags, never publish a container or retain its parameter data."""
+    suffix = Path(relative).suffix.lower()[1:]
+    row = {"path": relative, "format": suffix, "bytes": size}
+    if suffix in ("amxd", "alp"):
+        row["reason"] = "Max device requires a compatible runtime" if suffix == "amxd" else "Pack requires installation"
+        return row
+    limit = (16 if suffix == "adg" else 1) * 1024 * 1024
+    try:
+        if size > limit:
+            raise ValueError("preset file exceeds size limit")
+        handle.seek(0)
+        data = budget.read(handle, size)
+        if len(data) != size:
+            raise ValueError("file was truncated during preset scan")
+        row["sha256"] = hashlib.sha256(data).hexdigest()
+        if data.startswith(b"\x1f\x8b"):
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as packed:
+                data = packed.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("preset XML exceeds expansion limit")
+        text = data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
+        if re.search(r"<!DOCTYPE|<!ENTITY", text, re.I):
+            raise ValueError("DTD and entity declarations are unsupported")
+        root = ET.fromstring(text)
+        if root.tag != "Ableton" or len(root) != 1:
+            raise ValueError("expected one Ableton preset root")
+        row["model"] = root[0].tag
+        if suffix == "adg":
+            if row["model"] != "GroupDevicePreset":
+                raise ValueError("unsupported rack structure")
+            device = root[0].find("Device/*")
+            row["rack"] = device.tag if device is not None else "unknown"
+            row["devices"] = dict(Counter(node.tag for node in
+                root[0].iterfind(".//DevicePresets/AbletonDevicePreset/Device/*")))
+    except BudgetFailure:
+        raise
+    except (OSError, EOFError, ValueError, ET.ParseError, zlib.error, LookupError) as error:
+        row.pop("model", None)
+        row["reason"] = str(error)
+    return row
+
+
+def preset_summary(files):
+    devices = Counter()
+    for row in files:
+        devices.update(row.get("devices", {}))
+    return {
+        "formats": dict(Counter(row["format"] for row in files)),
+        "standalone": dict(Counter(row["model"] for row in files if row["format"] == "adv" and "model" in row)),
+        "racks": dict(Counter(row["rack"] for row in files if "rack" in row)),
+        "rack_devices": dict(devices),
+        "unreadable": sum(row["format"] in ("adv", "adg") and "reason" in row for row in files),
+        "files": files,
+    }
+
+
+def scan_installation(root, budget, presets=None):
     result = {"complete": True, "entries_visited": 0, "bytes_read": 0,
               "limits": vars(budget.limits), "errors": []}
     binaries = []
@@ -292,6 +356,11 @@ def scan_installation(root, budget):
                         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
                             raise ImportFailure("file type changed during discovery")
                         initial = budget.read(handle, min(4, metadata.st_size))
+                        if presets is not None and Path(name).suffix.lower() in PRESET_SUFFIXES:
+                            row = inspect_preset(handle, relative, metadata.st_size, budget)
+                            if fingerprint(os.fstat(handle.fileno())) != fingerprint(metadata):
+                                raise ImportFailure("file changed during preset inspection")
+                            presets.append(row)
                         if initial[:2] != b"MZ" and Path(name).suffix.lower() not in NATIVE_SUFFIXES:
                             continue
                         size, digest, identity = digest_file(handle, budget)
@@ -712,6 +781,8 @@ def arguments(argv):
     parser.add_argument("--library", type=Path, default=default / "alive/devices")
     parser.add_argument("--registry", type=Path,
                         default=Path(__file__).resolve().with_name("live-device-qualifications.json"))
+    parser.add_argument("--presets", action="store_true",
+                        help="include standalone models, rack contents, Max devices and packs in the inventory")
     parser.add_argument("--dry-run", action="store_true", help="inventory and qualify declarations; do not generate or publish")
     parser.add_argument("--report", type=Path, help="also write the inventory JSON atomically outside the installation")
     parser.add_argument("--max-depth", type=int, default=32)
@@ -745,7 +816,10 @@ def main(argv=None):
             report_path = candidate
         registry = load_registry(args.registry)
         budget = Budget(limits)
-        scan, binaries = scan_installation(root, budget)
+        presets = [] if args.presets else None
+        scan, binaries = scan_installation(root, budget, presets)
+        if presets is not None:
+            report["presets"] = preset_summary(presets)
         groups = defaultdict(list)
         for item in binaries:
             groups[item["sha256"]].append(item["path"])

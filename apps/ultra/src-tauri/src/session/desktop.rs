@@ -595,8 +595,7 @@ fn example_path(resources: &Path, source: &Path) -> PathBuf {
 #[tauri::command]
 async fn alive_analog_presets(window: WebviewWindow, profile: Option<String>) -> Result<Vec<analog_presets::Preset>, String> {
     main_only(window.label())?;
-    let profile = crate::canvas::live_device::profile(profile.as_deref().unwrap_or(crate::canvas::live_device::PROFILE))?;
-    tauri::async_runtime::spawn_blocking(move || analog_presets::installed(profile)).await.map_err(|e| e.to_string())?
+    analog_presets::live_device_presets(profile.unwrap_or_else(|| crate::canvas::live_device::PROFILE.into())).await
 }
 #[tauri::command]
 pub async fn alive_browser_catalog(window: WebviewWindow, request: browser::Request) -> Result<browser::Page, String> {

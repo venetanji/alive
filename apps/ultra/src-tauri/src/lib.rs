@@ -914,6 +914,7 @@ pub fn run_ultra(context: fn() -> tauri::Context<tauri::Wry>) {
             live_device::live_device_parameters,
             live_device::live_device_resource_pack,
             live_device::live_device_default_preset,
+            session::analog_presets::live_device_presets,
             document_windows::document_current,
             document_windows::commands::document_commit,
             document_windows::commands::document_parameter_gesture,

@@ -1,5 +1,6 @@
 """Synthetic artifacts only; these tests never load a PE image or installed DSP."""
 import fcntl
+import gzip
 import hashlib
 import json
 import os
@@ -107,6 +108,34 @@ class ImportLiveLibraryTests(unittest.TestCase):
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         return json.loads(result.stdout)
+
+    def test_preset_inventory_reports_models_and_never_admits_files(self):
+        self.artifact("Keys.adv", gzip.compress(b'<Ableton MajorVersion="5"><LoungeLizard/></Ableton>'))
+        self.artifact("Rack.adg", b'<Ableton MajorVersion="5"><GroupDevicePreset>'
+                      b'<Device><InstrumentGroupDevice/></Device><DevicePresets>'
+                      b'<AbletonDevicePreset><Device><UltraAnalog/></Device></AbletonDevicePreset>'
+                      b'<AbletonDevicePreset><Device><UltraAnalog/></Device></AbletonDevicePreset>'
+                      b'</DevicePresets></GroupDevicePreset></Ableton>')
+        self.artifact("Bad.adv", b'<!DOCTYPE Ableton><Ableton/>')
+        self.artifact("Patch.amxd", b'opaque')
+        self.artifact("Pack.alp", b'opaque')
+        report = self.run_cli("--presets")
+        inventory = report["presets"]
+        self.assertEqual(inventory["formats"], {"adv": 2, "adg": 1, "amxd": 1, "alp": 1})
+        self.assertEqual(inventory["standalone"], {"LoungeLizard": 1})
+        self.assertEqual(inventory["rack_devices"], {"UltraAnalog": 2})
+        self.assertEqual(inventory["unreadable"], 1)
+        self.assertIn("DTD", inventory["files"][0]["reason"])
+        self.assertEqual(report["publication"], [])
+        self.assertFalse(self.library.exists())
+
+    def test_preset_xml_expansion_and_input_budgets(self):
+        self.artifact("Huge.adv", gzip.compress(b"x" * (1024 * 1024 + 1)))
+        report = self.run_cli("--presets")
+        self.assertIn("limit", report["presets"]["files"][0]["reason"])
+        limited = self.run_cli("--presets", "--max-total-bytes", "10", expected=1)
+        self.assertFalse(limited["scan"]["complete"])
+        self.assertEqual(limited["publication"], [])
 
     def test_empty_registry_inventories_support_standalone_and_max_without_writing(self):
         self.artifact()

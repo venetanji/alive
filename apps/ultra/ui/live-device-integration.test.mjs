@@ -52,3 +52,23 @@ test('native creation vocabulary preserves source state during same-profile text
   assert.throws(()=>parseObjectText('live.device~ Unqualified'),/unsupported|device/i);
   assert.throws(()=>parseObjectText('live.device~ Analog @state 1'),/option|argument|attribute/i);
 });
+
+test('saved Electric and Tension patches reopen without falling back to Analog',async()=>{
+  const {electricIdentity,electricDescriptors}=await import('./live-profiles/electric/facts.mjs');
+  const {tensionAliveInit}=await import('./live-profiles/tension/alive-init.mjs');
+  const {parsePatch,serializePatch}=await import('./canvas-model.mjs');
+  const {entrypoint,device,...identity}=electricIdentity;
+  const electric={...identity,values:electricDescriptors.map(d=>d.min)};
+  for(const [name,state] of [[device,electric],['Tension',tensionAliveInit()]]){
+    const source=makeNode('live_device',1,12,16,{device:name,state});
+    const patch={version:1,profile:'ultra-canvas-v1',presentation:null,nodes:[source],edges:[]};
+    const reopened=parsePatch(serializePatch(patch)).nodes[0];
+    assert.deepEqual(reopened.params,source.params);
+    assert.deepEqual(parseObjectText(objectText(reopened),reopened).params,reopened.params);
+    source.params.device='Analog';
+    assert.throws(()=>validatePatch(patch),/identity/);
+    source.params.device=name;
+    source.params.state={...state,dllSha256:'0'.repeat(64)};
+    assert.throws(()=>validatePatch(patch),/identity/);
+  }
+});

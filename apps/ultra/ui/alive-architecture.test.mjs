@@ -25,6 +25,6 @@ test('contextual Help has a lower region and a footer toggle separate from statu
   assert.match(html,/<div class="workspace-lower">[\s\S]*?<div id="detail-content"><aside id="info-view"[^>]*>[\s\S]*?<output id="info-text"[\s\S]*?<\/aside>/);
   assert.match(html,/<footer><button id="toggle-help"[^>]*>[\s\S]*?<p id="notice"[\s\S]*?<div id="footer-display-controls"[\s\S]*?<button id="detail-clip"[\s\S]*?<button id="detail-devices"/);
   assert.equal((html.match(/id="info-view"/g)??[]).length,1);
-  assert.match(html,/<link rel="stylesheet" href="alive-browser.css"><link rel="stylesheet" href="creative-shell.css"><link rel="stylesheet" href="alive-ui-contract.css">/);
+  assert.match(html,/<link rel="stylesheet" href="alive-browser.css"><link rel="stylesheet" href="live-preset-picker.css"><link rel="stylesheet" href="creative-shell.css"><link rel="stylesheet" href="alive-ui-contract.css">/);
   assert.match(html,/<script type="module" src="alive-info.mjs"><\/script>/);
 });

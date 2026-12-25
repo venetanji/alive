@@ -183,7 +183,10 @@ function validateFlatPatch(input,internal=false) {
       }else if(p.kind==='name'){
         const name=node.params[key];
         if(typeof name!=='string'||(name===''?node.type!=='receive':! /^[\x21-\x7e]{1,31}$/.test(name)||/[,;$'"\\]/.test(name)))fail(`${node.type} name must be one ASCII token of 1 to 31 bytes, without quotes, substitution or separators; only receive may be unnamed.`);
-      }else if(p.kind==='live-device')liveDeviceProfile(node.params[key]);
+      }else if(p.kind==='live-device'){
+        // The live-state validator checks the device and profile together.
+        if(typeof node.params[key]!=='string')fail('Expected a live.device~ name.');
+      }
       else if(p.kind==='live-state')node.params[key]=validateLiveDeviceState(node.params.device,node.params[key]);
       else numeric(node.params[key],p.min,p.max,p.integer,`${node.type}.${key}`);
     }

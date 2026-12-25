@@ -1,0 +1,12 @@
+.analog-preset-picker>button{width:100%;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.analog-preset-picker>button::after{content:"";display:inline-block;margin:0 0 2px 6px;border:3px solid transparent;border-bottom:0;border-top-color:currentColor}
+.analog-preset-dialog{box-sizing:border-box;width:min(350px,94vw);padding:8px;color:var(--text);background:var(--chrome);border:1px solid var(--line)}
+.analog-preset-dialog::backdrop{background:rgb(0 0 0 / 35%)}
+.analog-preset-dialog input{box-sizing:border-box;width:100%;margin-bottom:6px}
+.analog-preset-results{display:grid;gap:2px}
+.analog-preset-results button{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:25px;text-align:left}
+.analog-preset-results small{color:var(--muted);white-space:nowrap}
+.analog-preset-results [aria-pressed=true]{box-shadow:inset 3px 0 var(--amber)}
+.analog-preset-footer{display:flex;align-items:center;gap:6px;margin-top:6px}
+.analog-preset-footer output{font-variant-numeric:tabular-nums}
+.analog-preset-footer button:last-child{margin-left:auto}

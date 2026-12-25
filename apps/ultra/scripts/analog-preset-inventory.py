@@ -1,8 +1,10 @@
 import gzip
+import hashlib
 import json
 from pathlib import Path
 import re
 import sys
+import zlib
 import xml.etree.ElementTree as ET
 
 
@@ -30,7 +32,25 @@ def read_xml(path):
         return stream.read(RACK_LIMIT + 1)
 
 
-def inventory(roots):
+def rack_layers(document, tag, path, digest):
+    """Extract individual instrument states only. Never flatten a rack into one sound."""
+    if document.tag != 'Ableton' or len(document) != 1 or document[0].tag != 'GroupDevicePreset':
+        return
+    models = document[0].findall(f'.//DevicePresets/AbletonDevicePreset/Device/{tag}')
+    for index, model in enumerate(models, 1):
+        name = path.stem if len(models) == 1 else f'{path.stem} · {index}'
+        record = dict(path=str(path), name=name, category='Rack layers',
+                      layer=index, xmlSha256=digest)
+        if (sum(1 for _ in model.iter()) >= 8192
+                or len(ET.tostring(model, encoding='utf-8')) > DEVICE_LIMIT):
+            yield dict(record, reason='Rack layer exceeds the device size or element limit')
+        elif model.find('On/Manual') is None or model.find('On/Manual').get('Value') != 'true':
+            yield dict(record, reason='Inactive or missing instrument switch in rack layer')
+        else:
+            yield dict(record, tree=['Ableton', document.attrib, [tree(model)]])
+
+
+def inventory(roots, instrument='analog', tag='UltraAnalog', pattern=ANALOG):
     seen_roots, seen_files = set(), set()
     for source, supplied_root in roots:
         root = Path(supplied_root).resolve()
@@ -38,7 +58,8 @@ def inventory(roots):
             continue
         seen_roots.add(root)
         report = dict(root=str(root), source=source, present=root.is_dir(), adv=0,
-                      adg=0, alp=0, analogDevices=0, analogRacks=0, readErrors=0)
+                      adg=0, alp=0, readErrors=0, rackLayers=0)
+        report[instrument + "Devices"] = report[instrument + "Racks"] = 0
         if not report['present']:
             emit({'inventory': report})
             continue
@@ -61,23 +82,26 @@ def inventory(roots):
                 if data.startswith((b'\xff\xfe', b'\xfe\xff')):
                     xml = data.decode('utf-16')
                     data = xml.encode('utf-8')
-                if not ANALOG.search(data):
+                if not pattern.search(data):
                     continue
                 if DECLARATION.search(data):
                     raise ValueError('DTD and entity declarations are unsupported')
                 document = ET.fromstring(xml)
-                if not list(document.iter('UltraAnalog')):
+                if next(document.iter(tag), None) is None:
                     continue
                 if suffix == 'adg':
-                    report['analogRacks'] += 1
+                    report[instrument + 'Racks'] += 1
+                    for record in rack_layers(document, tag, real_path, hashlib.sha256(data).hexdigest()):
+                        report['rackLayers'] += 1
+                        emit(record)
                     continue
-                report['analogDevices'] += 1
+                report[instrument + 'Devices'] += 1
                 if len(data) > DEVICE_LIMIT or sum(1 for _ in document.iter()) > 8192:
-                    raise ValueError('Analog preset exceeds the XML size or element limit')
+                    raise ValueError(f'{instrument.title()} preset exceeds the XML size or element limit')
                 emit({'path': str(real_path), 'name': path.stem,
                       'category': path.parent.name if path.parent != root else source,
-                      'tree': tree(document)})
-            except (OSError, EOFError, ValueError, ET.ParseError, RecursionError) as error:
+                      'tree': tree(document), 'xmlSha256': hashlib.sha256(data).hexdigest()})
+            except (OSError, EOFError, ValueError, ET.ParseError, RecursionError, zlib.error, LookupError) as error:
                 report['readErrors'] += 1
                 emit({'path': str(real_path), 'reason': str(error)})
         emit({'inventory': report})

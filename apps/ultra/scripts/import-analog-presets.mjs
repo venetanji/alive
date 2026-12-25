@@ -1,8 +1,8 @@
+import {encodeCatalog,writePrivate} from './preset-catalog.mjs';
 import {execFile} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
-import {mkdir,readFile,realpath,rename,rm,writeFile} from 'node:fs/promises';
+import {readFile,realpath} from 'node:fs/promises';
 import {homedir} from 'node:os';
-import {dirname,join,resolve} from 'node:path';
+import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs,promisify} from 'node:util';
 import {readAnalogPresetElement} from '../ui/analog-default-preset.mjs';
@@ -32,15 +32,6 @@ function importPreset(record,seed,factory){
     {name:record.name,category:record.category,values:plan.state.values};
 }
 
-async function writePrivate(path,catalog){
-  const folder=dirname(path),partial=join(folder,`.analog-${randomUUID()}.tmp`);
-  await mkdir(folder,{recursive:true,mode:0o700});
-  try{
-    await writeFile(partial,JSON.stringify(catalog)+'\n',{mode:0o600,flag:'wx'});
-    await rename(partial,path);
-  }finally{await rm(partial,{force:true});}
-}
-
 async function main(){
   const home=homedir(),documents=join(home,'Documents','Ableton');
   const local=join(process.env.XDG_DATA_HOME||join(home,'.local','share'),'alive');
@@ -62,7 +53,7 @@ async function main(){
   if(devices.length!==1)throw Error('The seed must contain exactly one Analog source with explicit state.');
   const seed=validateAnalogState(devices[0].params.state);
   const {stdout}=await run('python3',[inventoryScript,...roots],{maxBuffer:32*1024*1024});
-  const report={output,records:0,roots:[],omitted:[]},presets=[],names=new Set();
+  const report={output,records:0,roots:[],omitted:[]},presets=[],names=new Set([JSON.stringify(['Defaults','Factory Default'])]);
   let factoryPreset;
   for(const line of stdout.trim().split('\n')){
     const record=JSON.parse(line);
@@ -83,7 +74,7 @@ async function main(){
   if(!factoryPreset)throw Error('The installed Factory Default was not found in the standalone preset inventory.');
   presets.sort((a,b)=>a.category.localeCompare(b.category,'en')||a.name.localeCompare(b.name,'en'));
   presets.unshift(factoryPreset);
-  await writePrivate(output,{version:1,profile:seed.profile,presets});
+  await writePrivate(output,encodeCatalog({version:1,profile:seed.profile,presets}));
   report.records=presets.length;
   console.log(JSON.stringify(report,null,2));
 }

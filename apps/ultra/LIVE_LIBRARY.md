@@ -34,6 +34,43 @@ directories configured through `ALIVE_DEVICE_LIBRARY_PATHS`. A dry run does not
 create the library directory or its lock and does not require the exporter.
 An empty registry is valid: discovery completes, with zero generated files.
 
+## Local test instruments and presets
+
+The experimental Linux desktop pair uses the installed adapter with
+`ULTRA_EXTERNAL_DEVICE_EXPERIMENTAL=ON` and `ULTRA_ALIVE_NATIVE_TEST=ON`.
+The production qualification registry remains separate. In Alive, expand an
+instrument in the Browser or choose a preset on the device. In Ultra, open the
+saved instrument under `~/.local/share/alive/devices` and choose **Perform**.
+The two apps read the same local catalogs. Recall edits the owning instance
+or open patch. Saving an edited Ultra patch over the source changes its
+fingerprint, so use Save As for a variation used by other sessions.
+
+Add `--presets` to the inventory command to include paths and counts by type,
+standalone model names and device counts within racks. Max devices and packs
+are listed without opening them as presets. Inspect `presets.unreadable` and
+the file reasons separately from filesystem scan completion. An inventory
+entry alone does not provide a playable sound.
+
+To refresh the installed experimental catalogs from the same Live release,
+run the following commands from the integration checkout. Analog needs its
+existing validated Analog.ultra seed. The importers read the Core Library,
+Factory Packs and User Library. Use `--output` for a private staging location
+when checking a new library. The audio probes in `tests/verify_analog_preset_audio.py`
+and `tests/verify_electric_preset_audio.py` accept `--native`, `--dll`,
+`--catalog` and a new private `--report` path.
+
+```sh
+node apps/ultra/scripts/import-analog-presets.mjs
+node apps/ultra/scripts/import-electric-presets.mjs
+python3 -B apps/ultra/scripts/import-drum-racks.py
+```
+
+**Rack layers** contains individual instrument states found in a rack,
+numbered in document order when the same model occurs more than once.
+The sound uses the saved manual values without the surrounding chain,
+macros, effects, sends or key zones. Drum racks use a separate sampled
+approximation. Tension currently has the authored **Alive Init** only.
+
 ## Inventory And Bounds
 
 The JSON report goes to stdout; `--report` also writes it atomically outside the

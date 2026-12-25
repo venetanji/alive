@@ -56,3 +56,12 @@ test('applying an installed preset preserves the five instance fields omitted by
   assert.deepEqual(result.values.flatMap((v,i)=>v?[]:[i]),[87,99,170,182,194]);
   assert.equal(state.values[0],0);assert.equal(result.profile,state.profile);
 });
+
+test('browser search accepts a missing hyphen and keeps exact preset names',()=>{
+  const keys={kind:'instrument',name:'E-Piano MKI Dirty',description:'Electric / Piano & Keys'};
+  const entries=[keys,{...keys,name:'E-Piano Clean'}];
+  for(const query of ['epiano mki dirty','E-Piano DIRTY','e piano dirty','epiano keys mki'])
+    assert.deepEqual(filterEntries(entries,query),[keys]);
+  assert.deepEqual(filterEntries(entries,'-'),entries);
+  assert.equal(keys.name,'E-Piano MKI Dirty');
+});

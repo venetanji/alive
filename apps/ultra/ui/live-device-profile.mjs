@@ -1,3 +1,5 @@
+import {validateElectricState} from './live-profiles/electric/state.mjs';
+import {validateTensionState} from './live-profiles/tension/profile.mjs';
 import {analogNativeDescriptors} from './analog-native-descriptors.mjs';
 import {analogPresetParameters} from './analog-bindings.mjs';
 import {decodeAnalogDefaultPreset} from './analog-default-loader.mjs';
@@ -37,7 +39,12 @@ export function createLiveDeviceState(device='Analog'){
  const profile=liveDeviceProfile(device);
  return Object.fromEntries(stateFields.map(key=>[key,key==='values'?profile.descriptors.map((row,index)=>Math.fround(fallback(index,row[3]))):profile[key]]));
 }
+// A saved source provides its entire vector. Creation defaults and live-panel
+// capabilities are independent and must not reuse Analog's fallback.
 export function validateLiveDeviceState(device,state){
+ if(device==='Electric')return validateElectricState(state);
+ if(device==='Tension')return validateTensionState(state);
+ if(typeof device!=='string')fail('missing device identity.');
  const profile=liveDeviceProfile(device);
  if(!state||typeof state!=='object'||Array.isArray(state)||Object.keys(state).length!==stateFields.length||Object.keys(state).some(key=>!stateFields.includes(key)))fail('expected complete versioned source state.');
  for(const key of ['version','profile','dllSha256'])if(state[key]!==profile[key])fail(`unsupported ${key} identity.`);
