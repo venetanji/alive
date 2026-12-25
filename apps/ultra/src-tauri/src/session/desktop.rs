@@ -1274,6 +1274,7 @@ fn unavailable_launch_settings_allow_explicit_supported_recovery() {
         let history=serde_json::to_value(c.history.view()).unwrap();
         let root=std::env::temp_dir().join(format!("alive-atomic-control-save-{}",std::process::id()));
         std::fs::create_dir_all(root.join("blocked.alive")).unwrap();
+        let root=root.canonicalize().unwrap();
         assert!(save_to_path(&mut c,&root.join("blocked.alive")).is_err());
         assert_eq!(c.host.prepared.as_ref().unwrap().saved,before);assert_eq!(c.edit_revision,revision);
         assert_eq!(serde_json::to_value(c.history.view()).unwrap(),history);assert!(c.dirty);assert!(c.saved_path.is_none());

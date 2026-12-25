@@ -56,7 +56,8 @@ fn users(discovery: &Discovery) -> Vec<&Entry> {
         .collect()
 }
 
-#[cfg(unix)]
+// APFS refuses the invalid byte sequences this on-disk fixture must create.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn non_utf8_saved_paths_are_isolated_in_serializable_pages() {
     use std::{

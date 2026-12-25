@@ -12,7 +12,7 @@ impl Fixture {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&root).unwrap();
-        Self(root)
+        Self(root.canonicalize().unwrap())
     }
     fn path(&self) -> PathBuf {
         self.0.join("cached.ultra")
