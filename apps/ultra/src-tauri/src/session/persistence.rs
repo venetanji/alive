@@ -23,7 +23,11 @@ mod audio_tests {
         let saved=prepared.saved.with_score(project);let origin=root.join("original.alive");
         let destination=root.join("moved/project.alive");save_document(&destination,&saved,&origin).unwrap();
         let reopened=read(&destination).unwrap();let p=reopened.saved.score;
-        let workspaces::SourceV4::Audio{file,..}=&p.sources[0]else{unreachable!()};assert_eq!(file.path,"../sample.json");
+        let workspaces::SourceV4::Audio{file,..}=&p.sources[0]else{unreachable!()};
+        let relative = Path::new(&file.path);
+        assert_eq!(relative, Path::new("..").join("sample.json"));
+        assert_eq!(destination.parent().unwrap().join(relative).canonicalize().unwrap(),
+                   sample.canonicalize().unwrap());
         assert!(save_document(&sample,&saved,&origin).unwrap_err().contains("audio source"));
         assert_eq!(fs::read(&sample).unwrap(),bytes);fs::remove_dir_all(root).unwrap();
     }
