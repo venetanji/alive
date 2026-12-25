@@ -1179,7 +1179,7 @@ test('browser search and keyboard selection never launch or change the score',as
   await page.getByRole('tree',{name:'Browser results'}).press('ArrowDown');
   expect(await page.evaluate(()=>JSON.stringify(window.sessionSnapshot))).toBe(before);
   expect(await page.evaluate(()=>window.calls.filter(c=>c.name!=='alive_current'))).toEqual([]);
-  await page.getByRole('button',{name:'Open Clip',exact:true}).click();
+  await page.getByRole('tree',{name:'Browser results'}).press('Enter');
   await expect(page.locator('#clip-title')).toHaveText('Harmony / Clip 1');
   expect(await page.evaluate(()=>window.calls.filter(c=>c.name!=='alive_current'))).toEqual([]);
   const search=page.getByRole('searchbox',{name:'Search browser'});await search.fill('no-matching-device');
