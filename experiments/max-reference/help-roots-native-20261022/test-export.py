@@ -9,11 +9,11 @@ import tempfile
 import unittest
 
 REPO=Path(__file__).resolve().parents[3]
-BINARY=REPO/'apps/ultra/src-tauri/target/debug/examples/help_root_export'
+BINARY=Path(os.environ.get('ULTRA_HELP_EXPORT_BINARY', REPO/'apps/ultra/src-tauri/target/debug/examples/help_root_export'))
 
 
 def original():
-    return {'version':1,'profile':'ultra-canvas-v1','nodes':[
+    return {'version':1,'profile':'ultra-canvas-v1','presentation':None,'nodes':[
         {'id':7,'type':'number_int','x':0,'y':0,'params':{'value':3}},
         {'id':8,'type':'multiply','x':100,'y':100,'params':{'rhs':2.5,'numericmode':2}},
         {'id':9,'type':'message_box','x':200,'y':100,'params':{'text':'original $1 $2'}},

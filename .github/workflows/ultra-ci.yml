@@ -166,6 +166,8 @@ jobs:
           export LD_LIBRARY_PATH="$ULTRA_NATIVE_LIB_DIR"
           rustc --version
           cargo test --manifest-path apps/ultra/src-tauri/Cargo.toml --release --locked
+          ULTRA_HELP_EXPORT_BINARY="$GITHUB_WORKSPACE/apps/ultra/src-tauri/target/release/examples/help_root_export" \
+            python3 -B experiments/max-reference/help-roots-native-20261022/test-export.py
           cargo test --manifest-path apps/alive/src-tauri/Cargo.toml --target-dir "$GITHUB_WORKSPACE/apps/ultra/src-tauri/target" --release --locked
           cargo build --manifest-path apps/ultra/src-tauri/Cargo.toml --release --locked
           cargo build --manifest-path apps/alive/src-tauri/Cargo.toml --target-dir "$GITHUB_WORKSPACE/apps/ultra/src-tauri/target" --release --locked
