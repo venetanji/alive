@@ -1,4 +1,4 @@
-import {createMenu, createNumber} from '../../live-controls.mjs';
+import {createDial, createMenu, createNumber, createRadioGroup} from '../../live-controls.mjs';
 import {electricParameterDisplay} from './parameter-display.mjs';
 import {electricParameterMapping, encodeElectricParameter} from './parameter-mapping.mjs';
 import {patchElectricState} from './state.mjs';
@@ -16,13 +16,12 @@ export const electricPanelPages = [
   {label: 'Fork', groups: [
     group('Tine', ['ForkTineDecay', 'Decay'], ['ForkTineVolume', 'Level'], ['ForkTineColor', 'Color'],
       ['ForkTineKeyboardScaling', 'Key follow']),
-    group('Tone Bar', ['ForkToneBarDecay', 'Decay'], ['ForkToneBarVolume', 'Level']),
-    group('Release', ['ForkReleaseTime', 'Time']),
+    group('Tone Bar', ['ForkReleaseTime', 'Release'], ['ForkToneBarDecay', 'Decay'], ['ForkToneBarVolume', 'Level']),
   ]},
   {label: 'Damper/Pickup', groups: [
     group('Damper', ['DamperTone', 'Tone'], ['DamperAmount', 'Amount'], ['DamperBalance', 'Balance']),
-    group('Pickup', ['PickupModel', 'Model'], ['PickupSymmetry', 'Symmetry'], ['PickupDistance', 'Distance']),
-    group('Amp', ['PickupAmpIn', 'Input'], ['PickupAmpOut', 'Output'], ['PickupAmpKeyboardScaling', 'Key follow']),
+    group('Pickup', ['PickupSymmetry', 'Symmetry'], ['PickupModel', 'Model'], ['PickupAmpIn', 'Input'],
+      ['PickupAmpOut', 'Output'], ['PickupAmpKeyboardScaling', 'Key follow'], ['PickupDistance', 'Distance']),
   ]},
   {label: 'Global', groups: [
     group('Keyboard', ['KeyboardTranspose', 'Transpose'], ['KeyboardFineTune', 'Fine tune'],
@@ -41,6 +40,30 @@ export function applyAliveElectricEdit(state, changes) {
     return encodeElectricParameter(key, value);
   });
   return updates.length ? patchElectricState(state, updates) : state;
+}
+
+// The seven persistent controls and the four detail pages follow LoungeLizard.
+const overview = new Map([
+  ['MalletStiffness', 'Stiffness'], ['MalletNoiseAmount', 'Noise'],
+  ['ForkTineVolume', 'Tine'], ['ForkToneBarVolume', 'Tone'],
+  ['PickupSymmetry', 'Symmetry'], ['PickupModel', 'Type'], ['Volume', 'Volume'],
+]);
+const short = {'Key follow': 'Key', Velocity: 'Vel', Force: 'Amount', Balance: 'Att/Rel',
+  Input: 'Input', Output: 'Output', Transpose: 'Semi', 'Fine tune': 'Detune', Polyphony: 'Voices', 'Pitch bend': 'PB Range'};
+
+function schematic(doc) {
+  const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('viewBox', '0 0 100 90');
+  for (const d of [
+    'M28 48l13 7 10 1 14 9 10-17 5 3-10 21h-8L47 62l-9-1-14-8z M76 47l1-4 6 3-2 4z',
+    'M24 40v-9h12l4 3h32l3-2h6v-3h3v14h-3v-6h-7l-2 3z M24 43h46 M49 43v5h10v-5',
+    'M8 40h15v3H8z M5 36h4v11H5z M19 37h4v9h-4z',
+  ]) {
+    const part = doc.createElementNS(svg.namespaceURI, 'path');
+    part.setAttribute('d', d); svg.append(part);
+  }
+  return svg;
 }
 
 let panelId = 0;
@@ -65,7 +88,9 @@ export function mountElectricPanel({doc, readState, onCommit, onPreview, onCance
     const {state, enabled} = readState() ?? {};
     for (const {index, control, emptyValue} of controls) {
       const value = state?.values?.[index];
-      control.input.disabled = !enabled || !Number.isFinite(value);
+      const disabled = !enabled || !Number.isFinite(value);
+      if (control.setDisabled) control.setDisabled(disabled);
+      else control.input.disabled = disabled;
       control.update(Number.isFinite(value) ? value : emptyValue);
     }
   }
@@ -91,6 +116,7 @@ export function mountElectricPanel({doc, readState, onCommit, onPreview, onCance
 
   function show(index, focus = false) {
     active = index;
+    element.dataset.page = String(index);
     tabs.forEach((tab, i) => {
       const selected = i === index;
       tab.tabIndex = selected ? 0 : -1;
@@ -105,7 +131,9 @@ export function mountElectricPanel({doc, readState, onCommit, onPreview, onCance
     listeners.push(() => node.removeEventListener(type, handler));
   }
 
-  element.append(navigation);
+  const display = make('div', 'electric-display');
+  display.append(schematic(doc));
+  element.append(navigation, display);
   electricPanelPages.forEach((page, i) => {
     const tab = make('button', 'alive-electric-tab', page.label);
     const contents = make('div', 'alive-electric-page');
@@ -128,36 +156,51 @@ export function mountElectricPanel({doc, readState, onCommit, onPreview, onCance
       event.stopPropagation();
       show(next, true);
     });
-    navigation.append(tab);
-    element.append(contents);
+    const sectionTop = make('div', 'electric-overview');
+    sectionTop.append(tab); navigation.append(sectionTop);
+    display.append(contents);
 
     for (const section of page.groups) {
       const block = make('section', 'alive-electric-group');
-      block.append(make('h3', '', section.label));
+      const details = section.parameters.filter(p => !overview.has(p.key));
+      const heading = section.label === 'Tone Bar' ? 'Tone' : section.label;
+      block.append(make('h3', '', heading));
       for (const {key, label} of section.parameters) {
         const {index, min, max} = electricParameterMapping(key);
         const display = electricParameterDisplay(key);
         const row = make('div', 'alive-electric-row');
         const name = make('label', '', label);
-        const accessibleName = section.label === label ? section.label : `${section.label} ${label}`;
+        const groupName = key.startsWith('PickupAmp') ? 'Amp' : section.label;
+        const accessibleName = key === 'ForkReleaseTime' ? 'Release Time' :
+          groupName === label ? label : `${groupName} ${label}`;
         const emptyValue = display.options ? '' : NaN;
         const settings = {
-          label: accessibleName, value: emptyValue, disabled: true,
+          label: accessibleName, value: readState()?.state?.values?.[index] ?? min, disabled: true,
           onChange: raw => {
             const accepted = edit(onCommit, [key, Number(raw)], true);
             if (!accepted && display.options) refresh();
             return accepted;
           },
         };
-        const control = display.options ? createMenu(doc, {...settings, options: display.options})
-          : createNumber(doc, {...settings, min, max, step: key === 'KeyboardTranspose' ? 1 : 'any', drag: true,
+        const top = overview.has(key);
+        const number = top ? createDial : createNumber;
+        const control = key === 'PickupModel'
+          ? createRadioGroup(doc, {...settings, options: display.options, vertical: true})
+          : display.options ? createMenu(doc, {...settings, options: display.options})
+          : number(doc, {...settings, min, max, step: key === 'KeyboardTranspose' ? 1 : 'any', drag: true,
             display: {...display, min: display.physicalMin, max: display.physicalMax},
             onInput: raw => edit(onPreview, [key, raw]), onCancel: () => edit(onCancel, [], true)});
-        control.input.id = `${id}-slot-${index}`;
-        name.htmlFor = control.input.id;
+        const target = control.input ?? control.element;
+        target.id = `${id}-slot-${index}`;
+        name.htmlFor = target.id;
         row.dataset.parameter = key;
+        name.textContent = ({ForkReleaseTime:'Release',DamperAmount:'Level'})[key] ?? overview.get(key) ?? short[label] ?? label;
         row.append(name, control.element);
-        block.append(row);
+        if (top) {
+          listen(row, 'pointerdown', () => show(i));
+          listen(row, 'focusin', () => show(i));
+          sectionTop.append(row);
+        } else block.append(row);
         controls.push({index, control, emptyValue});
       }
       if (section.label === 'Voices') {
@@ -165,7 +208,7 @@ export function mountElectricPanel({doc, readState, onCommit, onPreview, onCance
         row.append(make('span', '', 'Per-note bend'), make('span', '', 'Unavailable'));
         block.append(row);
       }
-      contents.append(block);
+      if (details.length) contents.append(block);
     }
   });
   show(0);

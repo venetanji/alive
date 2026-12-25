@@ -1,7 +1,8 @@
 import {createDial,createNumber,createToggle,createMenu,createRadioGroup} from './live-controls.mjs';
 import {propertyPoint,propertyValue as value} from './live-device-layout.mjs';
 import {createLiveEnvelopeEditor} from './live-envelope-editor.mjs';
-import {createLiveDeviceRaster} from './live-device-raster.mjs';
+import {createLiveDeviceRaster,decodeLiveRasterPNG} from './live-device-raster.mjs';
+import {assertLiveResourcePair} from './live-resource-pack.mjs';
 
 const continuous=new Set(['LoadableCombiSliderSmall','LoadableSliderEditField','LoadableBipolSliderEditField','LoadableDisplayStyleEditField']);
 const toggles=new Set(['LoadableCheckControlText','LoadableDisplayCheckControl','RadioButtonControlModulated','LoadableAnimationButtonControl']);
@@ -41,6 +42,28 @@ export function createLiveDeviceView(doc,{layout,gui=null,graphics=null,electric
   const textMeasure=doc.createElement('canvas').getContext('2d');if(textMeasure)textMeasure.font='11px "Liberation Sans"';
   const guard=fn=>(...args)=>{if(disposed)return false;try{const result=fn?.(...args);if(result?.then)result.catch(onError);return result;}catch(e){onError(e);return false;}};
   const label=node=>node.text('Label')||node.text('Text')||node.text('TrueText')||node.text('InfoTextHeader').replace(/^@/,'')||node.connection?.expression||node.className;
+  // These are reference diagrams. The host does not yet bind the routing commands.
+  function routingDiagram(button, node){
+    const name = value(node,'AnimationName');
+    const match = /^Analog(Dual|Parallel|Single|Serial)00\.png$/.exec(name);
+    if(!match || node.resource!=='Devices/UltraAnalog/GlobalDetail.xml')return;
+    button.textContent=match[1];
+    button.setAttribute('aria-label',match[1]+' routing');
+    button.title=match[1]+' routing is unavailable';
+    if(!graphics || !gui)return;
+    // The standard 44 x 23 RGBA icons match the button exactly. Large uses a
+    // different indexed format. The normal artwork lives in the pack root.
+    assertLiveResourcePair(gui,graphics);
+    const abort=new AbortController();cleanup.push(()=>abort.abort());
+    decodeLiveRasterPNG(graphics.read(name),{signal:abort.signal}).then(image=>{
+      if(disposed || !isCurrent() || image.width!==44 || image.height!==23)return;
+      const canvas=doc.createElement('canvas');
+      canvas.width=image.width;canvas.height=image.height;canvas.setAttribute('aria-hidden','true');
+      const ctx=canvas.getContext('2d'),pixels=ctx.createImageData(image.width,image.height);
+      pixels.data.set(image.copyPixels());ctx.putImageData(pixels,0,0);
+      button.classList.add('analog-routing');button.replaceChildren(canvas);
+    }).catch(error=>{if(!disposed&&isCurrent())onError(error);});
+  }
   function rasterOwner(){
     if(!['normal','large'].includes(electricSchematicFamily))throw Error('Electric schematic: unsupported explicit artwork family.');
     if(!raster){
@@ -239,6 +262,7 @@ export function createLiveDeviceView(doc,{layout,gui=null,graphics=null,electric
       else if(toggles.has(type)){
         const small=propertyPoint(node,'Size'),checkbox=!node.text('TrueText')&&small?.x<=14&&small?.y<=14;
         control=createToggle(doc,{label:checkbox?'':node.text('TrueText')||title,checked:state.known?!!state.value:false,disabled:!enabled,onChange:change});
+        if(type==='LoadableAnimationButtonControl'&&!verified)routingDiagram(control.element,node);
         if(checkbox){control.element.setAttribute('aria-label',title);control.element.classList.add('live-device-checkbox');}
       }
       else control=createMenu(doc,{label:title,options:validOptions?(binding.allowUnknown?[{value:'',label:binding.unknownLabel,disabled:true},...binding.options]:binding.options):['--'],value:state.known?state.value:binding?.allowUnknown?'':'--',disabled:!enabled,onChange:change});
@@ -389,6 +413,18 @@ export function createLiveDeviceView(doc,{layout,gui=null,graphics=null,electric
     if(targets.length){
       finger.element.addEventListener('pointerdown',select,true);finger.element.addEventListener('focusin',select);
       cleanup.push(()=>{finger.element.removeEventListener('pointerdown',select,true);finger.element.removeEventListener('focusin',select);});
+    }
+  }
+  const globalPage = fingers.find(finger=>finger.pageButton && finger.index===7 &&
+    finger.node.resource==='Devices/UltraAnalog/Contents.xml');
+  if(globalPage){
+    selectPage(globalPage.group,globalPage.index);
+    // The inactive splash card is taller than the editor. Fit to the full-height
+    // Global strip, keeping the lower oscillator row visible at 100% zoom.
+    const height=parseFloat(globalPage.element.style.height);
+    if(height>0 && height<result.height){
+      result.height=height;
+      element.style.height=height+'px';element.style.overflow='clip';
     }
   }
   if(pageNavigation)pageNavigation.append(...fingers.filter(finger=>finger.pageButton).sort((a,b)=>a.index-b.index).map(finger=>finger.pageButton));

@@ -78,3 +78,52 @@
 .alive-analog-empty { margin: 8px; }
 .alive-analog-panel [data-parameter] .live-value:not(:disabled):hover,
 .alive-analog-panel [data-parameter] select:not(:disabled):hover { background: var(--analog-panel-well); }
+
+/* Keep the installed device at its native aspect ratio in the chain. */
+#device-detail .chain-device:has(.alive-analog-panel){
+  width:707px;min-width:707px;max-width:none;height:210px;border:2px solid #a4b5bf;
+  border-radius:var(--panel-radius);overflow:hidden;background:#a0a4ae;
+}
+#device-detail .chain-device:has(.alive-analog-panel) .device-card-header{background:#b7bac2;color:#171b24}
+#device-detail .alive-analog-panel{width:100%;height:100%}
+#device-detail .alive-analog-nav{flex-wrap:nowrap;gap:1px;padding:1px 3px;background:#aaaeb8;color:#181a22;border:0}
+#device-detail .alive-analog-nav .alive-analog-tab{
+  padding:0 5px;height:17px;min-height:0;font:10px/14px var(--live-font);background:transparent;
+}
+#device-detail .alive-analog-nav .alive-analog-tab[aria-pressed=true]{background:#d5d8e0;border-color:#757b86}
+#device-detail .alive-analog-nav .alive-analog-tab:hover{background:#c5c9d1}
+#device-detail .alive-analog-content{background:#a0a4ae}
+#device-detail .alive-analog-parameters{background:var(--live-surface);width:100%}
+#device-detail .alive-analog-content>.live-device-view{
+  --live-surface:#a0a4ae;--live-well:#1e222c;--live-ink:#1c1f29;--live-edge:#b9bec9;
+  --live-muted:#454c57;--live-track:#383b45;--live-accent:#00d7e9;--live-selected:#ffb800;
+}
+#device-detail .alive-analog-content [data-view-class=CardView] [data-view-class=CardView]{
+  --live-ink:#c2c7d2;--live-muted:#b6bbc7;--live-edge:#414653;color:var(--live-ink)
+}
+#device-detail .alive-analog-content .live-device-module{
+  --live-ink:#191c25;--live-muted:#414752;--live-edge:#b9bec9;color:var(--live-ink)
+}
+#device-detail .alive-analog-content .live-device-control :is(select,.live-toggle){
+  background:#d7dae3;color:#141923;border:1px solid #616674;
+}
+#device-detail .alive-analog-content .live-device-control .live-toggle[aria-pressed=true]{background:#ffb900}
+#device-detail .alive-analog-content .live-dial-face{fill:transparent;stroke:none}
+#device-detail .alive-analog-content .live-dial-tick{display:none}
+#device-detail .alive-analog-content .live-dial-track,#device-detail .alive-analog-content .live-dial-arc{stroke-width:4}
+#device-detail .alive-analog-content .live-value:focus{background:#e9f1fe;color:#171d24}
+
+#device-detail .alive-analog-content .live-toggle.analog-routing{display:block;padding:0;border:0;background:none;opacity:1}
+.analog-routing canvas{display:block;width:100%;height:100%}
+#device-detail .alive-analog-content .live-device-navigation .live-radio-option{
+  min-height:0;height:11px;padding:0 2px;font:10px/10px var(--live-font);border:0;
+}
+#device-detail .alive-analog-content .live-device-navigation .live-radio-option[aria-checked=true]{font-weight:bold}
+#device-detail .alive-analog-content .live-device-module.is-selected{background:#b4b7c0;outline:0}
+#device-detail .alive-analog-content input.live-value{font-size:9px}
+#device-detail .alive-analog-content .live-device-text{font-size:10px}
+#device-detail .chain-device:has(.alive-analog-panel) .presentation-panel-fit,
+#device-detail .chain-device:has(.alive-analog-panel) .presentation-livePanel,
+#device-detail .chain-device:has(.alive-analog-panel) .presentation-surface{height:100%}
+#device-detail .alive-analog-content>.live-device-view{vertical-align:top}
+#device-detail .alive-analog-content [data-view-class=CardView] [data-view-class=CardView] .live-device-text{font-size:9px}

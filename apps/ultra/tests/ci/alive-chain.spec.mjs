@@ -1009,9 +1009,8 @@ for(const size of [{width:800,height:600},{width:1280,height:800}])test(`Alive c
   expect(Math.abs(box.y+box.height-footer.y)).toBeLessThanOrEqual(2);
   await page.locator('#stop').hover();
   await expect(page.locator('#info-text')).toContainText('Stop transport');
-  const file=page.locator('#file-menu');
   await expect(page.locator('#new')).toBeHidden();
-  await file.locator('summary').click();
+  await openMenuGroup(page,'File');
   await expect(page.locator('#new')).toBeVisible();
   await page.locator('#position').click();
   await expect(page.locator('#new')).toBeHidden();

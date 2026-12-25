@@ -138,6 +138,7 @@ for (const [key, model] of Object.entries(direct)) {
   const amount = index >= 123 && index % 2 === 1;
   groups.push({index, model, kind: 0, min: amount ? -1 : descriptor.min, max: amount ? 1 : descriptor.max});
 }
+export const tensionGroups = Object.freeze(groups.map(row => Object.freeze(row)));
 export const tensionModelFields = Object.freeze(['On', 'PerNotePitchBendRange',
   ...groups.flatMap(({model, secondary}) => secondary ? [model, secondary] : [model])]);
 const known = new Set(tensionModelFields);

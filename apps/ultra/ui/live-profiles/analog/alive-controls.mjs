@@ -1,3 +1,4 @@
+import {compoundChoices} from '../aas-choices.mjs';
 import {analogParameterDisplay} from '../../analog-parameter-display.mjs';
 import {analogDescriptors} from './facts.mjs';
 import {analogCurrentMappings,encodeAnalogCurrentParameter} from './parameter-mapping.mjs';
@@ -16,12 +17,6 @@ const shortNames=new Map([
 const layoutNames={OscillatorWaveShape:'Oscillator % Waveform',FilterType:'Filter % Type',
   FilterCutoffFrequency:'Filter % Frequency',AmplifierLevel:'Amplifier % Level',
   OscillatorModulation1:'Oscillator % Key Tracking'};
-// Observed chooser orders, paired with the current host's compound mappings.
-const compoundChoices={
-  FilterType:['LP12','LP24','BP6','BP12','N2P','N4P','HP12','HP24','F6','F12'],
-  LFOSync:['4d','4','4t','2d','2','2t','1d','1','1t','1/2d','1/2','1/2t',
-    '1/4d','1/4','1/4t','1/8d','1/8','1/8t','1/16d','1/16','1/16t','1/32d','1/32','1/32t'],
-};
 function words(value){
   return value.replace(/([A-Z]+)([A-Z][a-z])/g,'$1 $2').replace(/([a-z])([A-Z0-9])/g,'$1 $2').replace(/Kbd\b/g,'keyboard');
 }
