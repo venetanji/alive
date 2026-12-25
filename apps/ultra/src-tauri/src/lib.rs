@@ -1,4 +1,6 @@
 mod canvas;
+// Offline descriptor exports must use the same parser and session types as the app.
+pub use canvas::prepare as prepare_canvas;
 mod live_device;
 #[cfg(target_os = "linux")]
 mod canvas_pinch;

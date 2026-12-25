@@ -1,7 +1,5 @@
 //! Offline scoring utility: reuse production preparation; keep output private.
-#[allow(dead_code)]
-#[path = "../src/canvas.rs"]
-mod canvas;
+use ultra_desktop::prepare_canvas;
 
 use serde_json::{json, Value};
 use std::{env, error::Error, fs::{self, OpenOptions}, io::Write, path::Path};
@@ -23,7 +21,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("Private native output must be outside the source worktree".into());
     }
     let input: Value = serde_json::from_slice(&fs::read(&args[0])?)?;
-    let prepared = canvas::prepare(input)?;
+    let prepared = prepare_canvas(input)?;
     let graph = &prepared.native;
     let nodes: Vec<_> = graph.nodes[..graph.node_count as usize].iter().map(|node| {
         let end = node.text.iter().position(|&byte| byte == 0).expect("prepared text terminates");
