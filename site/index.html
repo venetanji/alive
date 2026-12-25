@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Alive + Ultra — Standalone music tools</title>
+  <meta name="description" content="Make songs in Alive and patch instruments in Ultra. Hear a demo, explore the early alpha and import supported devices from your own Live installation.">
+  <link rel="icon" href="mark.svg">
+  <link rel="preload" as="font" href="space-grotesk.ttf" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="site.css">
+  <script defer src="demo.js"></script>
+</head>
+<body>
+  <header class="wrap">
+    <a class="wordmark" href="./"><img alt="" width="32" height="32" src="mark.svg">Alive + Ultra</a>
+    <nav aria-label="Project">
+      <a href="#start">Get started</a>
+      <a href="#import">Live import</a>
+      <a href="https://github.com/venetanji/alive">GitHub <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero wrap" aria-labelledby="intro">
+      <div class="intro">
+        <h1 id="intro">Patch a sound.<br><em>Play a song.</em></h1>
+        <p>Build an instrument in Ultra. Load it into Alive, launch clips and arrange a track. Both apps run standalone.</p>
+        <p>You can also <a href="#import">import supported devices</a> from your own Ableton Live installation.</p>
+        <a class="primary" href="#start">Try the early alpha <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2v15m-7-7 7 7 7-7"/></svg></a>
+      </div>
+      <div class="showcase">
+        <div class="switch" role="group" aria-label="Choose an app screenshot">
+          <button aria-pressed="true" aria-controls="alive" type="button">Alive</button>
+          <button aria-pressed="false" aria-controls="ultra" type="button">Ultra</button>
+        </div>
+        <figure id="alive">
+          <a href="alive.png" aria-label="Open full-size Alive screenshot"><img fetchpriority="high" width="1200" height="800" src="alive.png" alt="Alive with two tracks, a MIDI clip and its Subtractive instrument"></a>
+          <figcaption>Arrange clips and edit MIDI notes above the device chain.</figcaption>
+        </figure>
+        <figure id="ultra" hidden>
+          <a href="ultra.png" aria-label="Open full-size Ultra screenshot"><img width="1280" height="840" src="ultra.png" alt="Ultra’s patch canvas with the four-voice Subtractive instrument wired together"></a>
+          <figcaption>Follow the cables from MIDI input to a four-voice synth.</figcaption>
+        </figure>
+      </div>
+    </section>
+    <section class="player wrap" aria-label="First Light audio demo">
+      <button id="play" type="button" aria-label="Play First Light">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3v18l15-9z"/></svg>
+      </button>
+      <div><h2>First Light</h2><span>Rendered in Alive · 112 BPM</span></div>
+      <div class="wave">
+        <canvas aria-hidden="true"></canvas>
+        <input type="range" aria-label="Seek in First Light" min="0" max="100" value="0" step="0.1">
+      </div>
+      <output aria-live="off">0:00 / 0:09</output>
+      <audio preload="metadata" src="first-light.mp3"></audio>
+      <noscript><a href="first-light.mp3">Listen to First Light</a></noscript>
+    </section>
+    <div class="paper">
+      <section class="guide wrap" id="start">
+        <h2>Get started</h2>
+        <div>
+          <p>Alive is a music workstation. Ultra is its patch editor. You can use either one on its own. To hear the example above, open <strong>two-instruments.alive</strong> in Alive and press Play.</p>
+          <p>This early alpha is available from source. Use copies of your projects while the file formats are changing.</p>
+          <p>On Linux x86-64, install the <a href="https://github.com/venetanji/alive#build-on-linux">build prerequisites</a>, then run these commands.</p>
+          <pre tabindex="0"><code>git clone https://github.com/venetanji/alive.git
+cd alive
+bash apps/alive/build.sh
+bash apps/alive/run.sh apps/alive/examples/two-instruments.alive</code></pre>
+          <p>Use <code>bash apps/ultra/run.sh</code> to open the patch editor.</p>
+          <p>Tagged builds target Linux, Windows and macOS. Check <a href="https://github.com/venetanji/alive/releases">GitHub Releases</a> for published installers and checksums.</p>
+        </div>
+      </section>
+      <section class="guide wrap" id="import">
+        <h2>Import from Live</h2>
+        <div>
+          <p>On Linux x86-64, the optional importer reads your local Windows Live 12 Suite library. Try Analog, Electric, Tension and their presets, or convert sampled Drum Racks.</p>
+          <p>Start with the <a href="https://github.com/venetanji/alive/blob/main/apps/ultra/LIVE_LIBRARY.md">setup guide</a>. With <code>LIVE_ROOT</code> set to your installation, check compatibility without writing files.</p>
+          <pre tabindex="0"><code>node apps/ultra/import-live.mjs "$LIVE_ROOT"</code></pre>
+          <p>Native instruments require a matching installation and the opt-in build. Drum kits are sample approximations. Extracted rack layers omit macros, effects and zones. Full Max for Live playback is still unsupported.</p>
+          <a href="https://github.com/venetanji/alive/blob/main/AGENTS.md">Import instructions for coding agents</a>
+        </div>
+      </section>
+    </div>
+  </main>
+  <footer class="wrap">
+    <a href="https://github.com/venetanji/alive/issues">Report an issue</a>
+    <a href="https://github.com/venetanji/alive/blob/main/LICENSING.md">AGPL-3.0-or-later</a>
+    <a href="OFL.txt">Font license</a>
+    <small>Independent project. No Ableton or Cycling ’74 content is included.</small>
+  </footer>
+</body>
+</html>
