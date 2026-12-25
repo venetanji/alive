@@ -31,6 +31,16 @@ int main() {
   rack.clear();
   assert(rack.active_voices() == 0);
   assert((rack.render() == std::array<double, 2>{}));
+  rack.note_on(36, 127);
+  rack.silence(uint64_t{1} << 36, 0);
+  assert((rack.render() == std::array<double, 2>{}));
+  rack.note_on(36, 127);
+  rack.note_on(42, 127);
+  assert(rack.active_voices() == 1);
+  assert((rack.render() == std::array<double, 2>{.25, .5}));
+  rack.silence(0, 0);
+  rack.note_on(36, 127);
+  assert((rack.render() == std::array<double, 2>{1.25, 1.}));
   ultra::AliveDrumRack rejected;
   const AliveDrumPadV1 duplicate[]{{36,0,0,3,kick}, {36,0,0,3,kick}};
   assert(!rejected.prepare(duplicate, 2, 6));

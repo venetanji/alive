@@ -627,6 +627,9 @@ int alive_session_configure_v4(const AliveSessionConfigV4* config,const AliveSes
  if(!config||running.load()||engine.status().ready)return 0;
  const int result=session.configure_v4(*config,audio,count,canvas);publish_canvas();return result;
 }
+int alive_session_drum_mix_v1(uint32_t device,uint64_t revision,uint64_t low,uint64_t high){
+ return session.drum_mix(device,revision,low,high);
+}
 int alive_session_set_drum_rack_v1(uint32_t device,uint64_t revision,const AliveDrumPadV1* pads,uint32_t count)try{
  if(running.load()||engine.status().ready)return 0;
  return session.set_drum_rack(device,revision,pads,count,canvas);

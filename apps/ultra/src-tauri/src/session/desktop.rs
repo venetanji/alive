@@ -126,7 +126,7 @@ fn merge_live(candidate: &mut Session, live: &Session) {
     for current in live.tracks() {
         if candidate.tracks().iter().any(|t| t.id()==current.id()) {
             for device in current.devices() {
-                if let Ok(reference)=candidate.device_mut(&device.instance_id) {reference.parameters=device.parameters.clone();reference.bypassed=device.bypassed;}
+                if let Ok(reference)=candidate.device_mut(&device.instance_id) {reference.parameters=device.parameters.clone();reference.bypassed=device.bypassed;reference.drum_mix.clone_from(&device.drum_mix);}
             }
             let (gain,mute,solo)=current.mixer();let _=candidate.set_mixer(current.id(),gain,mute,solo);
         }
@@ -450,6 +450,17 @@ pub fn alive_bypass(window: WebviewWindow, state: tauri::State<Desktop>, instanc
     control.host.bypass(&instance_id, bypassed)?; control.dirty = true; Ok(())
 }
 #[tauri::command]
+pub fn alive_drum_mix(window: WebviewWindow, state: tauri::State<Desktop>, instance_id: String, generation: u64, note: u8, solo: bool) -> Result<(), String> {
+    main_only(window.label())?;
+    let mut control = ui_lock(&state.0)?;
+    check_generation(control.generation, generation)?;
+    control.reconcile_publication();
+    if control.publication_pending.is_some() { return Err("Music is awaiting playback. Retry the pad change.".into()) }
+    control.host.toggle_drum_mix(&instance_id, note, solo)?;
+    control.dirty = true;
+    Ok(())
+}
+#[tauri::command]
 pub fn alive_mixer(window: WebviewWindow, state: tauri::State<Desktop>, track_id: String, gain: f64, mute: bool, solo: bool, generation: u64) -> Result<(), String> {
     main_only(window.label())?;
     let mut control = ui_lock(&state.0)?;
@@ -694,7 +705,7 @@ fn capture_device(path: &Path, document: &Session, preset: Option<&[String; 2]>)
     }
     Ok(DeviceInstance { instance_id, source_sha256: prepare::fingerprint(&patch)?, bypassed: false,
         path: loaded.path.to_str().ok_or("Device path must be UTF-8")?.into(), id: manifest.id, version: manifest.version, parameters: Default::default(),
-        native_sources })
+        drum_mix: Default::default(), native_sources })
 }
 fn document_capacity(_document:&Session)->Result<(usize,usize,usize),String>{
     let limits=host::workspace_limits()?;Ok((limits.max_tracks as usize,limits.max_devices as usize,limits.max_slots as usize))
@@ -921,7 +932,7 @@ pub fn run(mut context: tauri::Context<tauri::Wry>, path: Option<PathBuf>) {
             monitor_native_panel(app.handle().clone())?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![publication::alive_midi_preview, alive_audio_import, alive_current, alive_native_panel, alive_native_panel_preview, alive_native_panel_cancel, alive_native_panel_commit, crate::live_device::live_device_resource_pack, alive_launch_settings, alive_analog_presets, alive_browser_catalog, alive_master, alive_master_reset_clip, alive_workspace_action, alive_workspace_edit, alive_workspace_track, alive_history, alive_base, alive_bypass, alive_mixer, alive_transport, alive_audio_devices, alive_audio_configure, alive_audio_diagnostics, alive_audio, alive_editor, alive_file, alive_device])
+        .invoke_handler(tauri::generate_handler![publication::alive_midi_preview, alive_audio_import, alive_current, alive_native_panel, alive_native_panel_preview, alive_native_panel_cancel, alive_native_panel_commit, crate::live_device::live_device_resource_pack, alive_launch_settings, alive_analog_presets, alive_browser_catalog, alive_master, alive_master_reset_clip, alive_workspace_action, alive_workspace_edit, alive_workspace_track, alive_history, alive_base, alive_bypass, alive_drum_mix, alive_mixer, alive_transport, alive_audio_devices, alive_audio_configure, alive_audio_diagnostics, alive_audio, alive_editor, alive_file, alive_device])
         .on_window_event(|window,event| { if window.label() == "main" { if let tauri::WindowEvent::CloseRequested { api, .. } = event { api.prevent_close(); request_close(window.app_handle()); } } })
         .build(context).expect("Unable to start Alive")
         .run(|app,event| match event {

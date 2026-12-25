@@ -53,7 +53,7 @@ fn saved_analog_plays_after_host_install_and_reopen() {
         instance_id: "track-1-instrument".into(), path: "Analog.ultra".into(),
         id: "org.alive.analog-test".into(), version: 2,
         source_sha256: prepare::fingerprint(&patch).unwrap(), parameters: Default::default(),
-        native_sources: Default::default(), bypassed: false,
+        drum_mix: Default::default(), native_sources: Default::default(), bypassed: false,
     }) };
     let track_id = track.id.clone();
     saved.score.sources = vec![SourceV4::Midi { id: "analog-clip".into(), track_id: track_id.clone(),

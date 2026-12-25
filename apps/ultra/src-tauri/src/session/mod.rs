@@ -43,6 +43,8 @@ pub struct DeviceInstance {
     pub parameters: BTreeMap<String, f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) native_sources: Vec<native_sources::PersistedSource>,
+    #[serde(default, skip_serializing_if = "drum_rack::Mix::empty")]
+    pub(crate) drum_mix: drum_rack::Mix,
 }
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

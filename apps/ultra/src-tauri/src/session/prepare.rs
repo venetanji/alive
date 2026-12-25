@@ -102,6 +102,7 @@ pub(super) fn prepare_device(reference: &DeviceInstance, session_path: &Path, tr
         return Err("Alive's native instrument profile does not support legacy Voice or cross-document send/receive nodes".into());
     }
     let manifest = canvas::device::host_manifest(&patch, &graph, &compiled.live_devices)?;
+    reference.drum_mix.mask(manifest.drum_rack.as_ref())?;
     let drum_samples=manifest.drum_rack.as_ref().map(|r|r.prepare(&loaded.path)).transpose()?.unwrap_or_default();
     Ok(PreparedDevice { drum_samples, instance_id: reference.instance_id.clone(), track, path: loaded.path, patch, graph, live_devices: compiled.live_devices, manifest })
 }

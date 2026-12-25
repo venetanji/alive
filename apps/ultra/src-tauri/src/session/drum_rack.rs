@@ -72,27 +72,100 @@ impl Rack {
 }
 #[repr(C)]
 struct NativePad {note:u32,choke:u32,gate:u32,frames:u32,samples:*const f32}
+#[derive(Default, Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Mix {
+    muted: Vec<u8>,
+    solo: Option<u8>,
+}
+impl Mix {
+    pub(crate) fn empty(&self) -> bool { self.muted.is_empty() && self.solo.is_none() }
+    pub(super) fn toggle(&mut self, note: u8, solo: bool) {
+        if solo {
+            self.solo = (self.solo != Some(note)).then_some(note);
+        } else if let Some(i) = self.muted.iter().position(|&n| n == note) {
+            self.muted.remove(i);
+        } else {
+            self.muted.push(note);
+        }
+    }
+    pub(super) fn mask(&self, rack: Option<&Rack>) -> Result<[u64; 2], String> {
+        if self.empty() { return Ok([0; 2]); }
+        let rack = rack.ok_or("Pad mix requires a Drum Rack")?;
+        let mapped = |n| n < 128 && rack.pads.iter().any(|p| p.note == n);
+        let mut mask = [0u64; 2];
+        for &n in &self.muted {
+            if !mapped(n) { return Err("Unknown muted pad".into()); }
+            let word = &mut mask[usize::from(n / 64)];
+            let bit = 1 << (n % 64);
+            if *word & bit != 0 { return Err("Duplicate muted pad".into()); }
+            *word |= bit;
+        }
+        if let Some(n) = self.solo {
+            if !mapped(n) { return Err("Unknown solo pad".into()); }
+            // Solo temporarily overrides mute. Unsolo restores the previous mutes.
+            mask = [u64::MAX; 2];
+            mask[usize::from(n / 64)] &= !(1 << (n % 64));
+        }
+        Ok(mask)
+    }
+    pub(super) fn apply(&self, index: usize, revision: u64, rack: Option<&Rack>) -> Result<(), String> {
+        let [low, high] = self.mask(rack)?;
+        let send = capability().and_then(|c| c.mix).ok_or("This engine lacks Drum Rack mixing")?;
+        if unsafe { send(index as u32, revision, low, high) } != 1 {
+            return Err("The Drum Rack changed. Reselect the pad.".into());
+        }
+        Ok(())
+    }
+}
+
+type SetMix=unsafe extern "C" fn(u32,u64,u64,u64)->i32;
 type SetRack=unsafe extern "C" fn(u32,u64,*const NativePad,u32)->i32;
-pub(super) struct Capability { _module:Module, set:SetRack }
+pub(super) struct Capability { _module:Module, set:SetRack, mix:Option<SetMix> }
 pub(super) fn capability()->Option<&'static Capability>{
     static VALUE:OnceLock<Option<Capability>>=OnceLock::new();
     VALUE.get_or_init(||unsafe{
         let module=Module::from_anchor(native::alive_session_state_v2 as *const () as *const c_void)?;
         let set=std::mem::transmute::<*mut c_void,SetRack>(module.symbol(b"alive_session_set_drum_rack_v1\0")?);
-        Some(Capability{_module:module,set})
+        let mix=module.symbol(b"alive_session_drum_mix_v1\0").map(|p|std::mem::transmute::<*mut c_void,SetMix>(p));
+        Some(Capability{_module:module,set,mix})
     }).as_ref()
 }
 pub(super) fn install(prepared:&super::PreparedSession,config:&native::ConfigV4)->Result<(),String>{
     for (i,device) in prepared.devices.iter().enumerate(){
         if let Some(rack)=&device.manifest.drum_rack {
             let engine=capability().ok_or("This playback engine has no Drum Rack support")?;
+            let reference=prepared.saved.score.tracks[device.track].instrument()
+                .filter(|d|d.instance_id==device.instance_id).ok_or("Missing Drum Rack instrument")?;
             let pads:Vec<_>=rack.pads.iter().zip(&device.drum_samples).map(|(p,s)|NativePad{
                 note:p.note.into(),choke:p.choke.into(),gate:p.gate.into(),frames:(s.len()/2) as u32,samples:s.as_ptr()
             }).collect();
             if unsafe{(engine.set)(i as u32,config.devices[i].revision,pads.as_ptr(),pads.len() as u32)}!=1 {
                 return Err(format!("Install {}: {}",device.manifest.name,native::error()));
             }
+            if !reference.drum_mix.empty() {
+                reference.drum_mix.apply(i,config.devices[i].revision,Some(rack))?;
+            }
         }
     }
     Ok(())
+}
+
+#[test]
+fn drum_mix_restores_mutes_and_checks_both_banks() {
+    let rack = Rack { version: 1, limitations: vec![], pads: [36, 127].map(|note| Pad {
+        note, name: note.to_string(), choke: 0, gate: false, sample: String::new(), sha256: String::new(),
+    }).to_vec() };
+    let mut mix = Mix::default();
+    mix.toggle(36, false);
+    mix.toggle(127, false);
+    assert_eq!(mix.mask(Some(&rack)).unwrap(), [1 << 36, 1 << 63]);
+    mix.toggle(127, true);
+    assert_eq!(mix.mask(Some(&rack)).unwrap(), [u64::MAX, u64::MAX >> 1]);
+    let mut saved: Mix = serde_json::from_str(&serde_json::to_string(&mix).unwrap()).unwrap();
+    saved.toggle(127, true);
+    assert_eq!(saved.mask(Some(&rack)).unwrap(), [1 << 36, 1 << 63]);
+    saved.toggle(128, false);
+    assert!(saved.mask(Some(&rack)).is_err());
+    assert!(saved.mask(None).is_err());
 }

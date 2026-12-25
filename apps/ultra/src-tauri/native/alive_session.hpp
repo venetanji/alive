@@ -302,6 +302,14 @@ class AliveSession {
  public:
  bool configure(const AliveSessionConfig& c,CanvasWorkspace& workspace)noexcept{AliveSessionConfigV2 normalized{};return normalize_v1(c,normalized)&&configure_common(normalized,workspace,&c);}
  bool configure_v2(const AliveSessionConfigV2& c,CanvasWorkspace& workspace)noexcept{return configure_common(c,workspace,nullptr);}
+ // Rack lifetime is fixed from stopped installation until stopped reconfiguration.
+ bool drum_mix(unsigned index,uint64_t revision,uint64_t low,uint64_t high)noexcept{
+  if(index>=drum_racks_.size())return false;
+  auto* rack=drum_racks_[index].get();
+  if(!rack||rack->revision!=revision)return false;
+  rack->silence(low,high);
+  return true;
+ }
  bool set_drum_rack(unsigned index,uint64_t revision,const AliveDrumPadV1* pads,unsigned count,CanvasWorkspace& workspace){
   if(mode_!=Mode::Workspaces||!configured()||state_.playing||index>=config().device_count)return reject("Drum rack requires a stopped prepared workspace instrument.");
   const auto& device=config().devices[index];
@@ -314,7 +322,7 @@ class AliveSession {
    return reject("Drum rack requires a PolyNote and stereo DAC shell.");
   unsigned used=0;
   for(unsigned d=0;d<drum_racks_.size();++d)if(d!=index&&drum_racks_[d])used+=drum_racks_[d]->frames();
-  auto candidate=std::make_unique<AliveDrumRack>();
+  auto candidate=std::make_unique<AliveDrumRack>(revision);
   if(!candidate->prepare(pads,count,AliveDrumRack::MaxSessionFrames-used))return reject("Invalid drum rack pad, PCM or frame bounds.");
   drum_racks_[index]=std::move(candidate);
   publish(workspace);return true;

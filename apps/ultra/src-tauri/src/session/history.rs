@@ -7,7 +7,7 @@ pub(super) struct Projection { title:String,tempo:f64,length_beats:f64,loop_enab
 #[derive(Clone, Debug, PartialEq, Serialize)]
 struct WorkspaceTrackMusic { id:String, name:String, color:String, slots:[Option<super::workspaces::SlotV4>;4], chain:super::workspaces::ChainV4,effects:Vec<super::DeviceInstance> }
 fn music_device(device:&super::DeviceInstance)->super::DeviceInstance {
-    let mut device=device.clone();device.parameters.clear();device.bypassed=false;device
+    let mut device=device.clone();device.drum_mix=Default::default();device.parameters.clear();device.bypassed=false;device
 }
 fn workspace_track(track:&super::workspaces::TrackV4)->WorkspaceTrackMusic {
     use super::workspaces::ChainV4;

@@ -1,6 +1,7 @@
 #pragma once
 #include "alive-drum-rack-v1.h"
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -17,9 +18,21 @@ class AliveDrumRack {
  std::array<Pad,Keys> pads_{};
  std::array<Voice,Voices> voices_{};
  std::vector<float> pcm_;
+ // The control thread can change pad routing while the audio thread owns the voices.
+ static_assert(std::atomic<uint64_t>::is_always_lock_free);
+ std::atomic<uint64_t> silent_[2]{};
+ bool silent(unsigned note)const noexcept{
+  return (silent_[note/64].load(std::memory_order_relaxed)>>(note%64))&1;
+ }
  public:
  static constexpr unsigned MaxSessionFrames=32000000;
 
+ explicit AliveDrumRack(uint64_t identity=0):revision(identity){}
+ const uint64_t revision;
+ void silence(uint64_t low,uint64_t high)noexcept{
+  silent_[0].store(low,std::memory_order_relaxed);
+  silent_[1].store(high,std::memory_order_relaxed);
+ }
  bool prepare(const AliveDrumPadV1* pads,unsigned count,unsigned frame_budget){
   if(count>Keys||(!pads&&count))return false;
   std::array<Pad,Keys> layout{};
@@ -42,7 +55,7 @@ class AliveDrumRack {
     pcm.push_back(value);
    }
   }
-  pads_=layout;pcm_.swap(pcm);clear();return true;
+  pads_=layout;pcm_.swap(pcm);silence(0,0);clear();return true;
  }
 
  unsigned frames()const noexcept{return unsigned(pcm_.size()/2);}
@@ -51,7 +64,7 @@ class AliveDrumRack {
   return unsigned(std::count_if(voices_.begin(),voices_.end(),[](const Voice& voice){return voice.note<Keys;}));
  }
  void note_on(unsigned note,unsigned velocity)noexcept{
-  if(note>=Keys||!velocity||velocity>127||!pads_[note].frames)return;
+  if(note>=Keys||!velocity||velocity>127||!pads_[note].frames||silent(note))return;
   const unsigned choke=pads_[note].choke;
   Voice* free=nullptr;
   Voice* oldest=&voices_.front();
@@ -70,6 +83,7 @@ class AliveDrumRack {
   std::array<double,2> signal{};
   for(auto& voice:voices_){
    if(voice.note>=Keys)continue;
+   if(silent(voice.note)){voice={};continue;}
    const auto& pad=pads_[voice.note];
    const auto offset=size_t(pad.offset+voice.position)*2;
    signal[0]+=pcm_[offset]*voice.gain;
