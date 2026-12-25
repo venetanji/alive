@@ -67,3 +67,24 @@
 .ts-module.ts-filter>.ts-toggle:first-child{grid-column:span 1}
 .ts-portamento{grid-row:2;grid-column:4;grid-template-columns:repeat(3,1fr)}
 .ts-portamento>.ts-toggle:first-child{grid-column:1/-1}
+.ts-module:is(.ts-filter,.ts-env,.ts-lfo){
+  align-content:start;grid-template-rows:16px 65px;grid-auto-rows:20px;
+  background:linear-gradient(to bottom,var(--aas-screen) 86px,var(--aas-face) 86px);
+}
+.ts-diagram{grid-column:1/-1;grid-row:2;display:block;width:100%;height:60px;overflow:hidden}
+.ts-diagram path{stroke:var(--live-accent);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.ts-diagram circle{stroke:var(--live-selected);fill:var(--aas-screen);stroke-width:1.5}
+.ts-module:is(.ts-filter,.ts-env,.ts-lfo)>.ts-value{
+  display:grid;grid-template-columns:24px minmax(0,1fr);align-items:center;color:var(--live-ink);
+}
+.ts-module:is(.ts-filter,.ts-env,.ts-lfo) .ts-caption{font-size:9px}
+.alive-tension-panel .ts-module:is(.ts-filter,.ts-env,.ts-lfo) input.live-value{
+  background:#d6d9e1;border:1px solid #646874;color:#131923;
+}
+.ts-module.ts-filter>.ts-value[data-parameter=FilterType]{display:block}
+.ts-filter [data-parameter=FilterType] .ts-caption{display:none}
+.ts-module.ts-filter [data-parameter=FilterType] select{background:transparent;border:0;color:var(--live-selected)}
+.ts-filter .live-menu::after{color:var(--live-selected)}
+.ts-module.ts-env>.ts-value{grid-template-columns:32px minmax(0,1fr)}
+.ts-module.ts-lfo{grid-auto-rows:16px}
+.ts-module.ts-lfo .ts-value{grid-template-columns:29px minmax(0,1fr)}

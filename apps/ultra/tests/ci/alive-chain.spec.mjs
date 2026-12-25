@@ -2252,3 +2252,41 @@ async function saveSession(page){
   if(!await page.locator('#file-menu').evaluate(menu=>menu.open))await openMenuGroup(page,'File');
   await page.locator('#save').click();
 }
+
+test('Tension pages stay inside the device and reflect grouped edits',async({page})=>{
+  await openSession(page);
+  await page.locator('#detail-devices').click();
+  await page.evaluate(async()=>{
+    const {mountTensionPanel,applyAliveTensionEdit}=await import('/live-profiles/tension/panel.mjs');
+    const {tensionAliveInit}=await import('/live-profiles/tension/alive-init.mjs');
+    const card=document.createElement('div');
+    card.className='chain-device';
+    const header=document.createElement('header'),body=document.createElement('div');
+    header.className='device-card-header';body.className='device-controls';
+    window.tensionState=tensionAliveInit();
+    const panel=mountTensionPanel({doc:document,readState:()=>({state:window.tensionState,enabled:true}),
+      onCommit:(key,value)=>{window.tensionState=applyAliveTensionEdit(window.tensionState,{[key]:value});}});
+    body.append(panel.element);card.append(header,body);document.querySelector('#chain').prepend(card);
+  });
+  const panel=page.locator('#chain .alive-tension-panel');
+  const clipped=()=>panel.evaluate(e=>{
+    const rect=e.closest('.chain-device').getBoundingClientRect();
+    return [...e.querySelectorAll('button,select,input')].filter(item=>{
+      const r=item.getBoundingClientRect();
+      return r.width && (r.top<rect.top||r.right>rect.right||r.left<rect.left||r.bottom>rect.bottom);
+    }).map(item=>item.getAttribute('aria-label')||item.textContent);
+  });
+  await expect(panel).toBeVisible();
+  expect(await clipped()).toEqual([]);
+  await panel.getByLabel('Exciter type',{exact:true}).selectOption('3');
+  await expect(panel.getByText('Protrusion',{exact:true})).toBeVisible();
+  await panel.getByRole('button',{name:'Filter/Global'}).click();
+  expect(await clipped()).toEqual([]);
+  const filter=panel.locator('.ts-filter .ts-diagram path');
+  const before=await filter.getAttribute('d');
+  await panel.getByLabel('Filter Mode',{exact:true}).selectOption('6');
+  await expect(filter).not.toHaveAttribute('d',before);
+  expect(await page.evaluate(()=>window.tensionState.values.slice(91,93))).toEqual([3,0]);
+  await panel.getByRole('button',{name:'String',exact:true}).click();
+  await expect(panel.getByLabel('Exciter type',{exact:true})).toHaveValue('3');
+});

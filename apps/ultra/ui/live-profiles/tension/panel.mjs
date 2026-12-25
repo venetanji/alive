@@ -1,3 +1,4 @@
+import {liveEnvelopeGeometry} from '../../live-envelope-editor.mjs';
 import {compoundChoices} from '../aas-choices.mjs';
 import {createDial, createNumber, createMenu, createToggle} from '../../live-controls.mjs';
 import {validateTensionState} from './profile.mjs';
@@ -55,6 +56,55 @@ const choices = new Map([
   [86, ['Free', ...compoundChoices.LFOSync]],
 ]);
 
+// Diagrams use normalized control positions, without implying calibrated
+// frequencies, timing or a measured transfer function.
+function diagram(doc, block, kind, label) {
+  const svg = tag => doc.createElementNS('http://www.w3.org/2000/svg', tag);
+  const drawing = svg('svg'), line = svg('path'), point = svg('circle');
+  drawing.setAttribute('viewBox','0 0 175 65');
+  drawing.setAttribute('preserveAspectRatio','none');
+  drawing.setAttribute('role','img');
+  drawing.setAttribute('aria-label',label);
+  drawing.setAttribute('class','ts-diagram');
+  point.setAttribute('r','5');
+  drawing.append(line);
+  if (kind === 'filter') drawing.append(point);
+  block.append(drawing);
+  let previous;
+  return values => {
+    const parts = kind === 'env' ? values.slice(108,112) : kind === 'filter'
+      ? [read(values,groups.get(91)),values[93],values[100]] : [values[85],values[88],values[86]];
+    if (previous && previous.every((v,i)=>v===parts[i])) return;
+    previous = parts;
+    const [mode,amount,q] = parts;
+    if (kind === 'env') {
+      const field = position => ({known:true,position,value:position});
+      const shape = liveEnvelopeGeometry('adsr',{
+        AttackTime:field(parts[0]),DecayTime:field(parts[1]),SustainLevel:field(parts[2]),
+        ReleaseTime:field(parts[3]),SustainTime:field(1),ExponentialSlope:field(1),FreeRun:field(0),Loop:field(0),
+      });
+      line.setAttribute('d', shape.segments.join(' '));
+    } else if (kind === 'filter') {
+      const x=8+159*amount, y=57-49*q, a=Math.max(0,x-23), b=Math.min(175,x+23);
+      point.setAttribute('cx',x); point.setAttribute('cy',y);
+      const low=mode<2, high=mode===6||mode===7, notch=mode===4||mode===5;
+      const left=low||notch?27:63, right=high||notch?27:63, peak=notch?62:26-22*q;
+      line.setAttribute('d',`M0 ${left} H${a} C${x} ${left} ${a} ${peak} ${x} ${peak} S${x} ${right} ${b} ${right} H175`);
+    } else {
+      const cycles=q ? 1+q/4 : 1+amount*7;
+      const sample=i=>Math.sin(21.42*i+1.7)*.8;
+      const path=[];
+      for(let x=0;x<=175;x++) {
+        const t=x*cycles/175, i=Math.floor(t), phase=t-i;
+        const wave=mode===0?Math.sin(t*2*Math.PI):mode===1?1-4*Math.abs(phase-.5):
+          mode===2?(phase<.5?1:-1):mode===3?sample(i):sample(i)*(1-phase)+sample(i+1)*phase;
+        path.push((x?'L':'M')+x+' '+(32-27*wave).toFixed(1));
+      }
+      line.setAttribute('d',path.join(' '));
+    }
+  };
+}
+
 export function mountTensionPanel({doc, readState, onCommit, onPreview, onCancel, onError}) {
   const make = (tag, cls, text) => {
     const node = doc.createElement(tag); node.className = cls;
@@ -75,7 +125,7 @@ export function mountTensionPanel({doc, readState, onCommit, onPreview, onCancel
     filterTab.setAttribute('aria-pressed',String(filter));
   }
   stringTab.addEventListener('click',()=>show(false));
-  filterTab.addEventListener('click',()=>show(true));
+  filterTab.addEventListener('click',()=>{show(true);refresh();});
   show(false);
 
   function error(reason) { if (!disposed) { refresh(); onError?.(reason); } }
@@ -103,7 +153,8 @@ export function mountTensionPanel({doc, readState, onCommit, onPreview, onCancel
     const initial = readState()?.state;
     const value = initial ? read(initial.values,row) : 0;
     const settings = {
-      label:aria ?? parent.getAttribute('aria-label')+' '+label, value,
+      label:aria ?? (parent.getAttribute('aria-label')===label ? label+' enabled' :
+        parent.getAttribute('aria-label')+' '+label), value,
       onChange:raw=>edit(onCommit,[key,Number(raw)],true),
     };
     let widget;
@@ -159,8 +210,13 @@ export function mountTensionPanel({doc, readState, onCommit, onPreview, onCancel
   fields(body,[[114,'Body','value','Body type'],[115,'Size'],[116,'Decay','dial'],[120,'Str/Body','dial'],
     [118,'Low Cut','dial'],[117,'Hi Cut','dial'],[119,'Volume','dial','Output']]);
 
+  const diagrams=[];
   function module(cls,name,specs) {
-    const block = section(global,'ts-module '+cls,name); fields(block,specs);
+    const block = section(global,'ts-module '+cls,name);
+    fields(block,specs);
+    if (['ts-filter','ts-env','ts-lfo'].includes(cls)) {
+      diagrams.push(diagram(doc,block,cls.slice(3),name+' shape from normalized controls'));
+    }
   }
   module('ts-filter','Filter',[[90,'Filter','toggle'],[91,'Mode'],[93,'Freq'],[100,'Res'],
     [98,'Env','value','Frequency envelope'],[105,'Env','value','Resonance envelope'],
@@ -175,6 +231,7 @@ export function mountTensionPanel({doc, readState, onCommit, onPreview, onCancel
   function refresh() {
     if (disposed) return;
     const {state,enabled} = readState() ?? {};
+    if (state && !global.hidden) for (const draw of diagrams) draw(state.values);
     for (const {row,widget,caption} of controls) {
       const value = state && read(state.values,row);
       const disabled = !enabled || !Number.isFinite(value);

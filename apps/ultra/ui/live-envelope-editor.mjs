@@ -8,7 +8,7 @@ const curve=(from,to,exponential)=>!exponential||from.y===to.y?line(from,to):
   `M ${point(from)} C ${coordinate(from.x+(to.x-from.x)*.12)} ${coordinate(to.y)} ${coordinate(from.x+(to.x-from.x)*.3)} ${coordinate(to.y)} ${point(to)}`;
 
 // Stage bands show raw parameter positions, rather than implying a seconds scale.
-function geometry(kind,state){
+export function liveEnvelopeGeometry(kind,state){
   const n=name=>state[name]?.known?state[name].position:null;
   if(kind==='pitch'){
     const initial=n('Initial'),time=n('Time'),start={x:8,y:initial===null?39:71-64*initial},end={x:time===null?93:19+148*time,y:39};
@@ -98,7 +98,7 @@ export function createLiveEnvelopeEditor(doc,{kind,bindings={},onError=()=>{}}={
   }
   function refresh(){
     if(disposed)return;
-    state=snapshot();interrupted(state);const shape=geometry(kind,state);
+    state=snapshot();interrupted(state);const shape=liveEnvelopeGeometry(kind,state);
     drawing.setAttribute('data-complete',String(names.every(name=>state[name].known)));
     drawing.setAttribute('data-loop',String(state.Loop?.known?state.Loop.value:''));
     drawing.setAttribute('aria-disabled',String(!definitions.some(def=>[def.x,def.y].some(name=>name&&state[name].enabled))));

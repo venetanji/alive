@@ -81,3 +81,5 @@
 .alive-electric-group [data-parameter=ForkTineColor]{grid-area:1/2}
 .alive-electric-group [data-parameter=DamperBalance]{grid-area:1/3}
 .alive-electric-group .live-menu{color:var(--live-accent)}
+.alive-electric-panel[data-page="2"] .alive-electric-page{grid-template-rows:33px 1fr}
+.alive-electric-group [data-parameter=PickupDistance]{grid-column:2}

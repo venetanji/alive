@@ -141,6 +141,14 @@ int main() {
   receipt.struct_bytes = sizeof receipt;
   assert(alive_session_request_v4(&request, &receipt));
   assert(render() == .25f);
+  // Live pad mixing must affect ongoing arrangement audio and honor rack identity.
+  assert(!alive_session_drum_mix_v1(0, graph.revision-1, uint64_t{1} << 36, 0));
+  assert(!alive_session_drum_mix_v1(1, graph.revision, uint64_t{1} << 36, 0));
+  assert(render() == .25f);
+  assert(alive_session_drum_mix_v1(0, graph.revision, uint64_t{1} << 36, 0));
+  assert(render() == 0);
+  assert(alive_session_drum_mix_v1(0, graph.revision, 0, 0));
+  assert(render() == 0); // Unmuting never resurrects an interrupted voice.
   request.kind = ALIVE_SESSION_V4_SEEK;
   ++request.request_serial;
   request.position = 2048;
