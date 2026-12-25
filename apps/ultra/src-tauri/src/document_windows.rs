@@ -250,7 +250,7 @@ pub async fn document_open(window: WebviewWindow, path: Option<String>) -> Resul
             Some(path) => PathBuf::from(path),
             None => {
                 let Some(path) = window.dialog().file().set_parent(&window).set_title("Open Patch")
-                    .add_filter("Patch files", &["ultra", "json", "maxpat", "maxhelp"])
+                    .add_filter("Patch files", &["ultra", "json", "maxpat", "maxhelp", "amxd"])
                     .add_filter("All files", &["*"]).blocking_pick_file() else { return Ok(None); };
                 path.into_path().map_err(|e| format!("Choose a local patch file: {e}"))?
             }

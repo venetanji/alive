@@ -260,3 +260,16 @@ candidates, 15 Max device candidates, 59 Max DSP blocks, 790 other Max externals
 87 support DLLs, 22 executables and 6 unsupported-format artifacts. The empty
 registry produced zero qualified exports. This inventory does not change the
 qualification of Analog, Electric, Corpus or any other device.
+
+## Max for Live source import
+
+Ultra Open, file drop and the JSON inspector accept .amxd devices up to
+8 MiB. Standalone JSON and the first JSON patcher of an mx@c collective go
+through the existing Max compatibility report. Choose a patcher, check its
+omissions and explicitly allow partial import when appropriate. Save as
+.ultra or .json. The original device cannot be a save target.
+
+This imports editable graph elements. It does not run Max, load embedded
+externals or scripts, recreate Live routing, or resolve bundled dependencies.
+Protected containers are unsupported. An importable subpatch does not imply
+an executable instrument or effect.

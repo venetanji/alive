@@ -140,7 +140,7 @@
 </div>
 <div id="port-tooltip" class="port-tooltip" role="tooltip" hidden></div>
 <div id="context-menu" class="context-menu" role="menu" hidden></div>
-<dialog id="patch-dialog"><form method="dialog"><button class="dialog-close icon-button" aria-label="Close dialog"><svg><use href="#i-close"/></svg></button></form><h2 id="dialog-title">Patch JSON</h2><p id="dialog-help">Choose an Ultra, .maxpat or .maxhelp file, or paste JSON. Embedded patchers share one runtime with up to 32 executable objects and 64 cables. A saved hierarchy supports 512 objects and 1 MiB; Max files up to 8 MiB can be inspected.</p><textarea id="patch-json" spellcheck="false" aria-label="Patch JSON"></textarea>
+<dialog id="patch-dialog"><form method="dialog"><button class="dialog-close icon-button" aria-label="Close dialog"><svg><use href="#i-close"/></svg></button></form><h2 id="dialog-title">Patch JSON</h2><p id="dialog-help">Choose an Ultra, .maxpat, .maxhelp or .amxd file, or paste JSON. Embedded patchers share one runtime with up to 32 executable objects and 64 cables. A saved hierarchy supports 512 objects and 1 MiB; Max files up to 8 MiB can be inspected.</p><textarea id="patch-json" spellcheck="false" aria-label="Patch JSON"></textarea>
 <section id="max-import" hidden aria-label="Max compatibility report">
   <label class="max-patcher-field">Patcher / help tab<select id="max-patcher" aria-label="Max patcher or help tab"></select></label>
   <p id="max-summary" role="status"></p>
@@ -149,8 +149,8 @@
   <p class="panel-note">Supported embedded patchers and comments are kept in the selected tree and share one runtime. Scripts, helper interfaces, abstractions and initialization remain listed compatibility gaps. Partial import requires your choice; importing does not run Max scripts or startup messages.</p>
 </section>
 <div class="dialog-actions"><button id="copy-patch">Copy JSON</button><button id="download-patch">Download JSON</button><button id="choose-file">Choose file...</button><button id="analyze-max">Inspect Max JSON</button><button id="import-patch">Import JSON</button></div><p id="dialog-status" role="status"></p></dialog>
-<input id="patch-file" type="file" accept=".json,.ultra,.maxpat,.maxhelp,application/json" hidden>
-<input id="document-file" type="file" accept=".json,.ultra,.maxpat,.maxhelp,application/json" hidden>
+<input id="patch-file" type="file" accept=".json,.ultra,.maxpat,.maxhelp,.amxd,application/json" hidden>
+<input id="document-file" type="file" accept=".json,.ultra,.maxpat,.maxhelp,.amxd,application/json" hidden>
 <dialog id="help-library" aria-labelledby="help-library-title"><header class="library-header"><div><h2 id="help-library-title">Help &amp; Examples</h2><p>Original, runnable patches. Each opens in its own window.</p></div><button id="help-library-close" class="icon-button" aria-label="Close help library"><svg><use href="#i-close"/></svg></button></header><div class="library-search"><label class="sr-only" for="help-library-search">Search help and examples</label><input id="help-library-search" type="search" placeholder="Search objects, aliases, or topics..." autocomplete="off"><label class="sr-only" for="help-library-kind">Entry type</label><select id="help-library-kind"><option value="all">All entries</option><option value="help">Help patches</option><option value="example">Examples</option></select></div><p id="help-library-count" class="library-count" role="status"></p><div id="help-library-results" aria-label="Help and example entries"></div><section id="document-windows-section" hidden><h3>Open Windows</h3><div id="document-windows"></div></section></dialog>
 <script type="module" src="canvas.mjs"></script><script type="module" src="canvas-info.mjs"></script>
 </body></html>

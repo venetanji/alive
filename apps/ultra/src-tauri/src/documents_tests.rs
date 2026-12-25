@@ -724,3 +724,24 @@ fn admitted_close_blocks_late_graph_and_save_commands_before_destroy() {
     assert!(registry.check_save_path(&document.label, Path::new("/tmp/closed.ultra")).is_err());
     assert!(registry.get(&document.label).is_ok(), "identity stays reserved until native destruction");
 }
+
+#[test]
+fn max_device_is_an_import_source_only() {
+    let dir = directory();
+    let path = dir.join("device.AMXD");
+    let json = br#"{"patcher":{"boxes":[],"lines":[]}}"#;
+    let mut bytes = b"ampf\x04\0\0\0aaaaptch".to_vec();
+    bytes.extend(((json.len() + 1) as u32).to_le_bytes());
+    bytes.extend(json);
+    bytes.push(0);
+    fs::write(&path, &bytes).unwrap();
+    let loaded = read_patch(&path).unwrap();
+    assert!(loaded.patch.is_none());
+    assert_eq!(loaded.source.unwrap().as_bytes(), json);
+    assert!(save_patch(&path, &patch()).is_err());
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    for n in 0..bytes.len() { assert!(amxd::source(&bytes[..n]).is_err()); }
+    bytes[12..16].copy_from_slice(b"ciph");
+    assert!(amxd::source(&bytes).unwrap_err().contains("Protected"));
+    fs::remove_dir_all(dir).unwrap();
+}

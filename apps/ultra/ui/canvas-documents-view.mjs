@@ -27,7 +27,7 @@ export function mountDocuments({doc,win,invoke,getPatch,adopt,beforeSave,beforeC
     new:()=>openPreview({new:'1'}),open:()=>$('document-file').click(),openHelp:key=>openPreview({library:key}),
     save(patch,descriptor){
       const url=URL.createObjectURL(new Blob([JSON.stringify(patch,null,2)+'\n'],{type:'application/json'})),link=make('a');
-      link.href=url;link.download=(descriptor.title||'Untitled patch').replace(/\.(?:json|ultra|maxpat|maxhelp)$/i,'')+'.ultra';link.click();
+      link.href=url;link.download=(descriptor.title||'Untitled patch').replace(/\.(?:json|ultra|maxpat|maxhelp|amxd)$/i,'')+'.ultra';link.click();
       win.setTimeout(()=>URL.revokeObjectURL(url),1000);notice('Patch download requested.');return{...descriptor,title:link.download,kind:'patch'};
     },
   };

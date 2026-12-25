@@ -416,7 +416,7 @@ export function mountCanvas({document:doc=globalThis.document,window:win=globalT
         const row=make('div','shortcut-row');row.append(make('span','',label),make('kbd','',key));area.append(row);
       }
       const library=make('button','panel-action','Browse Help & Examples');library.addEventListener('click',guard(()=>documents.openLibrary()));area.append(library);
-      area.append(make('p','panel-note',`The canvas implements Ultra's ${Object.keys(OBJECTS).length}-object profile. Open a .maxpat or .maxhelp file to inspect its tabs and import a compatible graph. Partial selections require explicit acceptance of the compatibility report. Windows share the audio engine and keep running when focus changes.`));
+      area.append(make('p','panel-note',`The canvas implements Ultra's ${Object.keys(OBJECTS).length}-object profile. Open a .maxpat, .maxhelp or .amxd file to inspect its tabs and import a compatible graph. Partial selections require explicit acceptance of the compatibility report. Windows share the audio engine and keep running when focus changes.`));
       return;
     }
     const s={...OBJECTS[node.type],...nodeSpec(node)};area.append(make('h2','',s.name),make('p','',s.summary),make('code','help-example',s.example));

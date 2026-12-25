@@ -1,3 +1,4 @@
+import {amxdSource} from './canvas-amxd.mjs';
 import {makeNode, nodeSpec, parseMessage, validatePatch} from './canvas-model.mjs';
 import {parseMessageTemplate} from './canvas-message-ui.mjs';
 import {parseObjectText} from './canvas-catalog.mjs';
@@ -32,6 +33,7 @@ export async function readPatchFile(file){
   if(file.size>MAX_IMPORT_LIMITS.bytes)fail('Input exceeds the 8 MiB analysis limit.');
   const bytes=await file.arrayBuffer();
   if(bytes.byteLength>MAX_IMPORT_LIMITS.bytes)fail('Input exceeds the 8 MiB analysis limit.');
+  if (/\.amxd$/i.test(file.name)) return amxdSource(bytes);
   // Preserve a BOM so the native probe hashes the original file bytes.
   try{return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);}
   catch{fail('Patch file is not valid UTF-8.');}

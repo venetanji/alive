@@ -6,6 +6,8 @@ use std::{collections::{BTreeMap, VecDeque}, fs::{self, OpenOptions}, io::{Read,
 pub const MAX_DOCUMENTS: usize = 16;
 #[path = "documents_shared.rs"]
 mod shared;
+#[path = "documents_amxd.rs"]
+mod amxd;
 #[path = "documents_close.rs"]
 mod close;
 #[path = "documents_save.rs"]
@@ -171,10 +173,16 @@ pub fn read_patch(path: &Path) -> Result<Loaded, String> {
     let path = fs::canonicalize(path).map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
     let file = fs::File::open(&path).map_err(|error| format!("Cannot read patch: {error}"))?;
     if !file.metadata().map_err(|e| e.to_string())?.is_file() { return Err("Choose a patch file.".into()); }
-    let mut text = String::new();
-    file.take(MAX_IMPORT_BYTES + 1).read_to_string(&mut text).map_err(|error| format!("Cannot read patch as UTF-8: {error}"))?;
-    if text.len() as u64 > MAX_IMPORT_BYTES { return Err("Patch exceeds the 8 MiB import limit.".into()); }
+    let mut bytes = Vec::new();
+    file.take(MAX_IMPORT_BYTES + 1).read_to_end(&mut bytes).map_err(|error| format!("Cannot read patch: {error}"))?;
+    if bytes.len() as u64 > MAX_IMPORT_BYTES { return Err("Patch exceeds the 8 MiB import limit.".into()); }
+    let device = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("amxd"));
+    if device { bytes = amxd::source(&bytes)?.to_vec(); }
+    let text = String::from_utf8(bytes).map_err(|error| format!("Cannot read patch as UTF-8: {error}"))?;
     let value: Value = serde_json::from_str(&text).map_err(|error| format!("Patch is not valid JSON: {error}"))?;
+    if device && !value.get("patcher").is_some_and(Value::is_object) {
+        return Err("Missing Max device patcher.".into());
+    }
     if value.get("patcher").is_some() {
         Ok(Loaded { path, patch: None, source: Some(text) })
     } else {
@@ -186,7 +194,7 @@ pub fn read_patch(path: &Path) -> Result<Loaded, String> {
 pub fn save_path(path: &Path) -> Result<PathBuf, String> {
     let mut path = path.to_path_buf();
     if path.extension().is_none() { path.set_extension("ultra"); }
-    if path.extension().and_then(|s| s.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "maxpat" | "maxhelp")) {
+    if path.extension().and_then(|s| s.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "maxpat" | "maxhelp" | "amxd")) {
         return Err("Save as .ultra or .json to keep the original Max file.".into());
     }
     if path.exists() {

@@ -118,6 +118,7 @@ if [[ ${ULTRA_TEST_PINCH_ONLY:-0} == 1 ]]; then
 fi
 # Test the same build checked above, not run.sh's preferred packaged copy.
 ultra_initial_patch="$ULTRA_TEST_OUTPUT_DIR/initial.ultra"
+if [[ ${ULTRA_TEST_INITIAL_PATCH:-} == *.amxd ]]; then ultra_initial_patch="$ULTRA_TEST_OUTPUT_DIR/initial.amxd"; fi
 if [[ -n ${ULTRA_TEST_INITIAL_PATCH:-} ]]; then
   cp -- "$ULTRA_TEST_INITIAL_PATCH" "$ultra_initial_patch"
 else
