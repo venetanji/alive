@@ -229,7 +229,9 @@ test('rolling clip and typed tracks are immediate and keep the inserted track se
 
 test('Arrangement focused time selection drives global loop and atomic MIDI insertion',async({page})=>{
   await page.setViewportSize({width:1280,height:800});await openRangeStudy(page);await page.locator('#view-arrangement').click();
-  const lane=page.locator('.timeline-lane[data-track-id=track-1]'),box=await lane.boundingBox();
+  const lane=page.getByRole('group',{name:'Pulse timeline lane',exact:true});
+  await expect(lane).toBeVisible();
+  const box=await lane.boundingBox();
   await page.mouse.move(box.x+9*48,box.y+45);await page.mouse.down();await page.mouse.move(box.x+13*48,box.y+45,{steps:8});await page.mouse.up();await page.keyboard.press('Control+l');
   await expect(page.getByLabel('Song loop start',{exact:true})).toHaveValue('9');await expect(page.getByLabel('Song loop end',{exact:true})).toHaveValue('13');
   await page.keyboard.press('Control+Shift+m');await expect.poll(()=>page.evaluate(()=>window.sessionSnapshot.document.placements.length)).toBe(3);const clip=await page.evaluate(()=>window.sessionSnapshot.document.sources.at(-1));expect(clip.lengthBeats).toBe(4);expect((await mutations(page)).at(-1).args.operation.kind).toBe('midiPlacementCreate');
