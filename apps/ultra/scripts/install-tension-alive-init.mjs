@@ -1,4 +1,5 @@
-import {mkdir, writeFile} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import {link, mkdir, rm, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
@@ -7,11 +8,16 @@ import {tensionProfile} from '../ui/live-profiles/tension/profile.mjs';
 
 async function writePrivate(path, value) {
   const directory = dirname(path);
+  await mkdir(directory, {recursive: true, mode: 0o700});
+  const partial = join(directory, `.tension-${randomUUID()}.tmp`);
   // Bootstrap missing files only. A later factory import owns the full catalog.
   try {
-    await writeFile(path, JSON.stringify(value) + '\n', {mode: 0o600, flag: 'wx'});
+    await writeFile(partial, JSON.stringify(value) + '\n', {mode: 0o600, flag: 'wx'});
+    await link(partial, path);
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
+  } finally {
+    await rm(partial, {force: true});
   }
 }
 
