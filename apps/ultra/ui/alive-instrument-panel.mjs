@@ -51,7 +51,7 @@ export function mountInstrumentPanel({doc, mount, edit, instanceId, node, read, 
     return queue(()=>cancelToken(g));
   }
   const panel=mount({doc,readState:read,onPreview:preview,onCommit:commit,onCancel:cancel,onError});
-  return {element:panel.element,publish:()=>panel.refresh(),hasDraft:()=>panel.hasDraft?.(),dispose(){
+  return {element:panel.element,expansion:panel.expansion,publish:()=>panel.refresh(),hasDraft:()=>panel.hasDraft?.(),dispose(){
     disposed=true;panel.dispose();Promise.resolve(cancel()).catch(onError);
   }};
 }

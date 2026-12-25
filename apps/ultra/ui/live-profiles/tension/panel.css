@@ -88,3 +88,16 @@
 .ts-module.ts-env>.ts-value{grid-template-columns:32px minmax(0,1fr)}
 .ts-module.ts-lfo{grid-auto-rows:16px}
 .ts-module.ts-lfo .ts-value{grid-template-columns:29px minmax(0,1fr)}
+
+/* Keep a single set of bound controls when moving the page above the chain. */
+.expanded-tension{min-width:664px;min-height:169px}
+.expanded-tension .tension-global{
+  height:100%;grid-template-columns:minmax(141px,1fr) minmax(140px,1fr) minmax(87px,1fr) 212px 76px;
+  grid-template-rows:1fr 58px;
+}
+.expanded-tension .ts-module:is(.ts-filter,.ts-env,.ts-lfo){
+  grid-template-rows:16px 1fr repeat(4,20px);
+  background:linear-gradient(to top,var(--aas-face) 83px,var(--aas-screen) 83px);
+}
+.expanded-tension .ts-module.ts-lfo{grid-template-rows:16px 1fr repeat(5,16px)}
+.expanded-tension .ts-diagram{height:100%;min-height:0;padding:3px}

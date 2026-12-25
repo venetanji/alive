@@ -595,6 +595,7 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
   }
   function discardRack(key,cached){for(const view of cached.parameters.values()){workspace.discardPreserved([...view.panel.querySelectorAll('input,select')]);view.surface.dispose();view.host?.dispose();}rackCache.delete(key);}
   function buildChain(){
+    workspace.setExpansion(null);
     const track=model.document().tracks[selected],devices=chainDevices(track);
     rootlessInstrumentButton=null;$('chain-title').textContent=`${track.name} chain`;
     const cacheKey=JSON.stringify([generation(),track.id,track.name,devices.map(d=>[d.instanceId,d.path,d.sourceSha256,d.id,d.version])]);
@@ -634,6 +635,18 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
         header.append(picker.element);
       }
       header.append(tools);row.append(buildParameters(reference.instanceId),path);
+      const expansion=parameterViews.get(reference.instanceId)?.surface.expansion;
+      if(expansion){
+        const button=make('button','device-expand');
+        button.setAttribute('aria-controls','device-expansion');
+        button.setAttribute('aria-expanded','false');
+        button.setAttribute('aria-label','Expand '+expansion.label);
+        button.title='Show '+expansion.label+' above the device chain';
+        const editor={...expansion,button};
+        button.addEventListener('pointerdown',event=>event.preventDefault());
+        button.addEventListener('click',()=>workspace.setExpansion(button.getAttribute('aria-expanded')==='true'?null:editor));
+        header.insertBefore(button,choose);
+      }
       $('chain').append(row);chainViews.push({row,choose,bypass,reference,actions,picker,input});
     });
     const tail=make('div','chain-drop-tail',track.chain.kind==='midi'&&!instrumentOf(track)?'Drop an instrument or audio effect here':'Drop audio effects here');tail.setAttribute('role','group');tail.setAttribute('aria-label','Device chain drop area');$('chain').append(tail);

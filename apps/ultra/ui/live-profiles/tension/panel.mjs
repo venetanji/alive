@@ -243,6 +243,21 @@ export function mountTensionPanel({doc, readState, onCommit, onPreview, onCancel
     }
   }
   refresh();
-  return {element, refresh, hasDraft:()=>controls.some(({widget})=>widget.hasDraft?.()),
+  const expanded = make('div','alive-tension-panel expanded-tension');
+  let previousFilter = false;
+  const expansion = {element:expanded,label:'Tension Filter/Global',setExpanded(open){
+    if (open) {
+      previousFilter = !global.hidden;
+      expanded.append(global);
+      string.hidden = global.hidden = false;
+      tabs.hidden = true;
+    } else {
+      element.append(global);
+      tabs.hidden = false;
+      show(previousFilter);
+    }
+    refresh();
+  }};
+  return {element, expansion, refresh, hasDraft:()=>controls.some(({widget})=>widget.hasDraft?.()),
     dispose(){disposed=true;for (const {widget} of controls) widget.dispose?.();}};
 }

@@ -7,6 +7,8 @@ export function mountWorkspace({doc,win,onNavigate=()=>{}}){
   let clipOpen=true,deviceOpen=false,masterOpen=false,previousPanels=null,lowerPanels={clip:true,devices:false};
   let requestedHeight=height,maximized=false,manualHeight=false,lowerCollapsed=false;
   let requestedBrowserWidth=browserWidth;
+  let extension=null;
+  const extra=$('device-expansion');
   const handle=$('detail-resizer'),shell=$('workspace-shell');
   const parked=new Map(),scopedDrafts=new Map();
   const maxBrowserWidth=()=>Math.max(180,Math.min(win?.innerWidth<=1000?290:420,(shell.clientWidth||900)-440));
@@ -24,7 +26,18 @@ export function mountWorkspace({doc,win,onNavigate=()=>{}}){
   };
   const clipVisible=()=>expanded&&clipOpen&&!masterOpen;
   const minHeight=()=>deviceHeight;
-  const maxHeight=()=>Math.max(minHeight(),detailBudget()-(deviceOpen?deviceHeight+detailGap:0));
+  // An expanded device contributes a separate editor between Clip and the
+  // chain. Its space comes from the upper workspace, never from the cards.
+  const extraHeight=()=>{
+    if(!extension||!expanded||masterOpen||!deviceOpen)return 0;
+    const reserve=clipVisible()?minHeight()+detailGap:workspaceMinimum();
+    return Math.max(0,Math.min(260,detailBudget()-deviceHeight-detailGap-reserve));
+  };
+  const extraSpace=()=>{
+    const editor=extraHeight();
+    return editor?editor+detailGap:0;
+  };
+  const maxHeight=()=>Math.max(minHeight(),detailBudget()-(deviceOpen?deviceHeight+detailGap+extraSpace():0));
   const fitHeight=()=>{
     if(!clipVisible()){height=deviceHeight;maximized=false;return;}
     const limit=manualHeight||maximized?maxHeight():Math.max(minHeight(),maxHeight()-workspaceMinimum());
@@ -50,7 +63,7 @@ export function mountWorkspace({doc,win,onNavigate=()=>{}}){
   const blur=event=>{const state=parked.get(event.target);if(state&&!state.visible){event.stopImmediatePropagation();return;}if(!state?.visible)return;parked.delete(event.target);if(state.changed)event.target.dispatchEvent(new win.Event('change',{bubbles:true}));};
   const focus=event=>{
     if(event.target.closest?.('#clip-detail'))detail='clip';
-    if(event.target.closest?.('#device-detail'))detail='devices';
+    if(event.target.closest?.('#device-detail,#device-expansion'))detail='devices';
     const state=parked.get(event.target);if(state?.resumeOnFocus)state.visible=true;};
   doc.addEventListener('change',change,true);doc.addEventListener('blur',blur,true);doc.addEventListener('focus',focus,true);
   function paint(){
@@ -61,6 +74,12 @@ export function mountWorkspace({doc,win,onNavigate=()=>{}}){
     $('session-workspace').hidden=full||view!=='session';$('arrangement-workspace').hidden=full||view!=='arrangement';
     shell.classList.toggle('detail-maximized',full);
     shell.classList.toggle('detail-compressed',compressed);
+    const expandedHeight=extraHeight();
+    if(!expandedHeight&&!extra.hidden)park(extra);
+    extra.hidden=!expandedHeight;
+    shell.classList.toggle('device-expanded',!!expandedHeight);
+    shell.style.setProperty('--device-expansion-height',expandedHeight+'px');
+    if(expandedHeight)restore(extra);
     shell.classList.toggle('detail-both',expanded&&!masterOpen&&clipOpen&&deviceOpen);
     shell.classList.toggle('mixer-hidden',!mixer);
     const maximize=$('maximize-detail'),label=full?'Restore detail size':'Maximize detail';
@@ -76,7 +95,8 @@ export function mountWorkspace({doc,win,onNavigate=()=>{}}){
     $('detail-clip').setAttribute('aria-pressed',String(expanded&&!masterOpen&&clipOpen));$('detail-devices').setAttribute('aria-pressed',String(expanded&&!masterOpen&&deviceOpen));
     $('master-detail').hidden=!expanded||!masterOpen;for(const id of ['master-select-session','master-select-arrangement'])$(id).setAttribute('aria-pressed',String(masterOpen));
     // Clip keeps its own requested height; the rack never borrows from it.
-    const total=clipVisible()?height+(deviceOpen?deviceHeight+detailGap:0):deviceHeight;
+    const total=(clipVisible()?height+(deviceOpen?deviceHeight+detailGap:0):deviceHeight)
+      +(expandedHeight?expandedHeight+detailGap:0);
     shell.style.setProperty('--device-row-height',`${deviceHeight}px`);
     shell.style.setProperty('--detail-row-gap',`${detailGap}px`);
     shell.style.setProperty('--detail-height',`${total}px`);handle.setAttribute('aria-valuenow',lowerCollapsed?0:height);handle.setAttribute('aria-valuemin',lowerCollapsed?0:clipVisible()?minHeight():deviceHeight);handle.setAttribute('aria-valuemax',lowerCollapsed?detailBudget():clipVisible()?maxHeight():deviceHeight);
@@ -84,6 +104,23 @@ export function mountWorkspace({doc,win,onNavigate=()=>{}}){
     $('toggle-mixer').setAttribute('aria-pressed',String(mixer));
     if(!full&&!compressed)restore($(view+'-workspace'));
     if(expanded){if(clipOpen&&!masterOpen)restore($('clip-detail'));if(deviceOpen&&!masterOpen)restore($('device-detail'));if(masterOpen)restore($('master-detail'));if(view==='arrangement'&&clipOpen&&!masterOpen)restore($('timeline-inspector'));}
+  }
+  function setExpansion(next){
+    if(extension===next)return;
+    cancelResize();
+    if(extension){
+      park(extra);
+      extension.setExpanded(false);
+      extension.button.setAttribute('aria-expanded','false');
+    }
+    extension=next;
+    extra.replaceChildren();
+    if(next){
+      extra.append(next.element);
+      next.button.setAttribute('aria-expanded','true');
+      next.setExpanded(true);
+    }
+    fitHeight();paint();
   }
   function setHeight(value){if(!clipVisible())return;const full=value>=maxHeight();if(full&&!maximized){park($(view+'-workspace'));requestedHeight=resize?.height??height;}manualHeight=true;maximized=full;if(!full)requestedHeight=value;fitHeight();paint();}
   function collapseLower(){if(!lowerCollapsed){park($('clip-detail'));park($('device-detail'));park($('master-detail'));}expanded=false;lowerCollapsed=true;maximized=false;paint();}
@@ -113,7 +150,9 @@ export function mountWorkspace({doc,win,onNavigate=()=>{}}){
   function selectPanel(name,focusPanel=false){
     const both=expanded&&!masterOpen&&clipOpen&&deviceOpen;
     showPanels(both||name==='clip',both||name==='devices',name);
-    if(focusPanel)$(name==='clip'?'clip-detail':'device-detail').focus({preventScroll:true});
+    // Painting can restore a parked edit. Focusing its container would
+    // immediately blur the field and commit an unfinished draft.
+    if(focusPanel&&!doc.activeElement?.matches?.('input,select,textarea,[contenteditable]'))$(name==='clip'?'clip-detail':'device-detail').focus({preventScroll:true});
   }
   function togglePanel(name,both=false){
     const visible=expanded&&!masterOpen;
@@ -142,7 +181,7 @@ export function mountWorkspace({doc,win,onNavigate=()=>{}}){
     if(resize?.id!==event.pointerId)return;
     if(!resize.expanded){
       const distance=resize.y-event.clientY;
-      if(distance>12){if(!expanded)reopenLower();if(resize.clip)setHeight(Math.max(minHeight(),distance-(deviceOpen?deviceHeight+detailGap:0)));}
+      if(distance>12){if(!expanded)reopenLower();if(resize.clip)setHeight(Math.max(minHeight(),distance-(deviceOpen?deviceHeight+detailGap+extraSpace():0)));}
       else{if(expanded){park($('clip-detail'));park($('device-detail'));}expanded=resize.expanded;lowerCollapsed=resize.lowerCollapsed;clipOpen=resize.clipOpen;deviceOpen=resize.deviceOpen;requestedHeight=resize.requestedHeight;manualHeight=resize.manualHeight;maximized=resize.maximized;paint();fitHeight();paint();}
       return;
     }
@@ -170,7 +209,7 @@ export function mountWorkspace({doc,win,onNavigate=()=>{}}){
   const keydown=event=>{
     if(event.key==='Escape'){cancelResize();cancelBrowserResize();return;}
     if(event.defaultPrevented||doc.querySelector?.('dialog[open],[aria-modal="true"]:not([hidden])'))return;
-    const swap=event.key==='F12'&&!event.shiftKey||event.key==='Tab'&&event.shiftKey;
+    const swap=event.key==='F12'&&!event.shiftKey||(event.key==='Tab'||event.code==='Tab'||event.key==='ISO_Left_Tab')&&event.shiftKey;
     if(swap&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&!event.target?.closest?.('input,textarea,select,[contenteditable]')){
       event.preventDefault();
       if(!event.repeat)selectPanel(detail==='clip'?'devices':'clip',true);
@@ -183,5 +222,5 @@ export function mountWorkspace({doc,win,onNavigate=()=>{}}){
   // Restoring a parked field can focus it mid-drag; divider Escape takes priority.
   const cancelGestureKey=event=>{if(event.key==='Escape'&&(resize||browserResize)){event.preventDefault();event.stopImmediatePropagation();cancelResize();cancelBrowserResize();}};
   const fit=()=>{cancelResize();cancelBrowserResize();browserWidth=Math.min(requestedBrowserWidth,maxBrowserWidth());fitHeight();paint();};doc.addEventListener('keydown',cancelGestureKey,true);doc.addEventListener('keydown',keydown);win?.addEventListener('blur',cancelResize);win?.addEventListener('resize',fit);paint();if(win?.innerHeight)fit();
-  return{refreshLayout:fit,preserves:element=>parked.has(element),uncommitted,discardPreserved,resetPreserved,stashPreserved,recallPreserved,park,restore,preserveFocused,openMaster(){if(!masterOpen){previousDetail=detail;previousPanels={clip:clipOpen,devices:deviceOpen,expanded,lowerCollapsed};if(expanded){park($('clip-detail'));park($('device-detail'));}}lowerCollapsed=false;masterOpen=true;detail='master';expanded=true;paint();},returnMusic(){if(masterOpen){park($('master-detail'));masterOpen=false;clipOpen=previousPanels?.clip??true;deviceOpen=previousPanels?.devices??false;detail=previousDetail;expanded=previousPanels?.expanded??true;lowerCollapsed=previousPanels?.lowerCollapsed??false;paint();fitHeight();paint();}},openDevices(){selectPanel('devices');},openClip(){selectPanel('clip');},dispose(){$('toggle-help')?.removeEventListener('click',restoreHelp,true);doc.removeEventListener('keydown',cancelGestureKey,true);doc.removeEventListener('keydown',keydown);doc.removeEventListener('change',change,true);doc.removeEventListener('blur',blur,true);doc.removeEventListener('focus',focus,true);resetPreserved();win?.removeEventListener('blur',cancelResize);win?.removeEventListener('resize',fit);}};
+  return{setExpansion,refreshLayout:fit,preserves:element=>parked.has(element),uncommitted,discardPreserved,resetPreserved,stashPreserved,recallPreserved,park,restore,preserveFocused,openMaster(){if(!masterOpen){previousDetail=detail;previousPanels={clip:clipOpen,devices:deviceOpen,expanded,lowerCollapsed};if(expanded){park($('clip-detail'));park($('device-detail'));}}lowerCollapsed=false;masterOpen=true;detail='master';expanded=true;paint();},returnMusic(){if(masterOpen){park($('master-detail'));masterOpen=false;clipOpen=previousPanels?.clip??true;deviceOpen=previousPanels?.devices??false;detail=previousDetail;expanded=previousPanels?.expanded??true;lowerCollapsed=previousPanels?.lowerCollapsed??false;paint();fitHeight();paint();}},openDevices(){selectPanel('devices');},openClip(){selectPanel('clip');},dispose(){$('toggle-help')?.removeEventListener('click',restoreHelp,true);doc.removeEventListener('keydown',cancelGestureKey,true);doc.removeEventListener('keydown',keydown);doc.removeEventListener('change',change,true);doc.removeEventListener('blur',blur,true);doc.removeEventListener('focus',focus,true);resetPreserved();win?.removeEventListener('blur',cancelResize);win?.removeEventListener('resize',fit);}};
 }

@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {tensionAliveInit} from '../../ui/live-profiles/tension/alive-init.mjs';
 import {projectFixturePresentation} from '../presentation-dom.mjs';
 import {readFileSync,mkdirSync} from 'node:fs';
 
@@ -1410,7 +1411,7 @@ test('Arrangement track drops use the actual destination and report native refus
 });
 
 // Browser geometry and input coverage only. The native desktop journey qualifies hosting/audio.
-async function openSession(page,{longNames=false,trackCount=2,launchQuantization=true,midiPreview=true,emptyDevices=false,audioTrack=false,deviceSurfaceHeight=112}={}){
+async function openSession(page,{longNames=false,trackCount=2,launchQuantization=true,midiPreview=true,emptyDevices=false,audioTrack=false,tension=false,deviceSurfaceHeight=112}={}){
   const document=JSON.parse(readFileSync(new URL('../../../alive/examples/two-instruments.alive',import.meta.url))).score,patch=JSON.parse(readFileSync(new URL('../../examples/subtractive.ultra',import.meta.url)));
   patch.presentation.size.height=deviceSurfaceHeight;for(const item of patch.presentation.items)item.rect.y+=deviceSurfaceHeight-112;
   const template=structuredClone(document.tracks[0]),sourceTemplate=structuredClone(document.sources[0]),deviceInstances={},runtime=[];
@@ -1433,6 +1434,14 @@ async function openSession(page,{longNames=false,trackCount=2,launchQuantization
     capabilities:{maxTracks:8,maxDevices:16,atomicTrackActions:true,launchQuantization,launchWindowFrames:1024,midiPreview,midiEdit:true},launch:{globalQuantization:'bar1',clipQuantization:[]},midi:{pending:false,publication:{status:3,serial:'0',error:0}},history:{canUndo:false,canRedo:false},document,deviceInstances,dirty:false,
     state:{playing:0,position:'0',absoluteFrame:'0',rejected:'0',generation:'1',peakLeft:0,peakRight:0,devices:runtime,tracks:document.tracks.map(()=>({peakLeft:0,peakRight:0,activeVoices:0}))},audio:{config:{host:'default',device:'default',sample_rate:48000},observed_buffer_frames:0,callbacks:0,stream_errors:0,failed:false,message:'Browser fixture'},
     runtime:{tracks:document.tracks.map(t=>({trackId:t.id,authority:'arrangement',activeSourceId:null,activePlacementId:null,activeSlotId:null,phase:null,epoch:'1',pendingAction:null,pendingAuthority:null,pendingSlotId:null,pendingSerial:null,pendingFrame:null})),requests:[],requestedStopEpoch:'0',appliedStopEpoch:'0'},preparedWorkspaces:{preparationRevision:'9007199254740993',sources:[],slots:[],placements:[]}};
+  if(tension){
+    const state=tensionAliveInit();
+    const reference=document.tracks[0].chain.instrument;
+    reference.nativeSources=[{node:1,state}];
+    const manifest=deviceInstances[reference.instanceId].manifest;
+    manifest.noteInput={kind:'nativeInstrument',profile:state.profile,profileVersion:1,node:1};
+    manifest.name='Tension';
+  }
   if(emptyDevices){for(const track of document.tracks){track.chain.instrument=null;track.effects=[];}for(const source of document.sources)source.automation=[];}
   if(audioTrack){document.tracks[1].chain={kind:'audio'};document.tracks[1].slots=[null,null,null,null];document.sources=document.sources.filter(s=>s.trackId!==document.tracks[1].id);}
   await page.addInitScript(snapshot=>{
@@ -2285,6 +2294,41 @@ async function saveSession(page){
   if(!await page.locator('#file-menu').evaluate(menu=>menu.open))await openMenuGroup(page,'File');
   await page.locator('#save').click();
 }
+
+test('an expanded device shares its controls with the compact page and stays below Clip',async({page})=>{
+  await page.setViewportSize({width:1280,height:900});await openSession(page,{tension:true});
+  const toggle=page.getByRole('button',{name:'Expand Tension Filter/Global'}),rack=page.locator('#device-detail');
+  const upper=page.locator('#device-expansion'),clip=page.locator('#clip-detail');
+  await expect(clip).toBeHidden();
+  const arrow=await toggle.boundingBox();
+  expect(arrow.width).toBe(arrow.height);
+  await rack.getByRole('button',{name:'Filter/Global',exact:true}).click();
+  await rack.locator('.tension-global').evaluate(e=>window.filterPage=e);
+  const check=async()=>{
+    const row=await rack.boundingBox(),editor=await upper.boundingBox();
+    expect(row.height).toBe(200);expect(editor.y+editor.height+5).toBe(row.y);
+    expect(await upper.locator('.tension-global').evaluate(e=>e===window.filterPage)).toBe(true);
+    await expect(rack.locator('.tension-string')).toBeVisible();
+    if(await clip.isVisible()){
+      const top=await clip.boundingBox();
+      expect(top.y+top.height+5).toBe(editor.y);
+    }
+  };
+  await toggle.click();await check();
+  await page.locator('#detail-clip').click();await check();
+  await page.locator('#detail-resizer').press('Home');await check();
+  await page.locator('#maximize-detail').click();await check();
+  await page.locator('#maximize-detail').click();await check();
+  await page.setViewportSize({width:800,height:600});await check();
+  await page.locator('#detail-devices').click();await expect(upper).toBeHidden();
+  await page.locator('#detail-devices').click();await check();
+  await toggle.click();await expect(upper).toBeHidden();
+  expect(await rack.locator('.tension-global').evaluate(e=>e===window.filterPage)).toBe(true);
+  await expect(rack.locator('.tension-global')).toBeVisible();
+  await page.setViewportSize({width:1280,height:900});await toggle.click();
+  await page.getByRole('button',{name:'Select Harmony track',exact:true}).click();
+  await expect(upper).toBeHidden();await expect(page.locator('#chain .device-expand')).toHaveCount(0);
+});
 
 test('Tension pages stay inside the device and reflect grouped edits',async({page})=>{
   await openSession(page);
