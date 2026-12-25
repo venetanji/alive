@@ -188,9 +188,7 @@ def unfiltered_layout(width, height):
     assert list_bounds[1] <= last_scrolled[1] and last_scrolled[1] + last_scrolled[3] <= list_bounds[1] + list_bounds[3], (list_bounds, last_scrolled)
     assert last_scrolled != last_initial, (last_initial, last_scrolled)
 
-    load = ui.wait_for('Add Effect')  # The last installed candidate is Utility.
     assert last_name == 'Utility', last_name
-    load_bounds = bounds(load)
     browser = results.get_parent().get_parent().get_parent()
     footer_text = []
     for item in ui.walk(browser):
@@ -199,11 +197,9 @@ def unfiltered_layout(width, height):
         rect = bounds(item)
         if rect[2] > 0 and rect[3] > 0 and rect[1] >= list_bounds[1] + list_bounds[3]:
             footer_text.append((item, rect))
-    descriptions = [(item, rect) for item, rect in footer_text if rect[1] + rect[3] <= load_bounds[1]]
-    statuses = [(item, rect) for item, rect in footer_text if rect[1] >= load_bounds[1] + load_bounds[3]]
-    assert descriptions and statuses, (list_bounds, load_bounds, [(item.get_name(), rect) for item, rect in footer_text])
-    controls = [('description', *descriptions[0]), ('load', load, load_bounds), ('status', *statuses[0])]
-    web, _ = find_web_ancestor(load)
+    assert footer_text, list_bounds
+    controls = [('status', *max(footer_text, key=lambda pair: pair[1][1]))]
+    web, _ = find_web_ancestor(results)
     assert web is not None
     hits = []
     for label, control, rect in controls:
@@ -299,8 +295,6 @@ try:
     ui.click('Analog')
     ui.keys('Return')
     refusal_input = refusal_gestures()
-    disabled = ui.wait_for('Load Instrument')
-    assert not disabled.get_state_set().contains(Atspi.StateType.ENABLED)
     reason = 'Alive native-source ownership and transport admission are pending'
     assert reason in report_text(), report_text()
 
@@ -323,7 +317,7 @@ try:
         search('Analog')
         ui.click('Analog')
         controls = {}
-        for name in ['Refresh Library', 'Search browser', 'Analog', 'Load Instrument']:
+        for name in ['Refresh Library', 'Search browser', 'Analog']:
             control = ui.wait_for(name)
             rect = Atspi.Component.get_extents(control, Atspi.CoordType.SCREEN)
             assert control.get_state_set().contains(Atspi.StateType.SHOWING)
@@ -370,7 +364,7 @@ try:
     (ui.output / 'catalog-report.json').write_text(json.dumps(dict(
         initial_entries=initial_names, live_candidate_count=22, bundled_count=3,
         initial_user_count=1, refreshed_user_count=2, analog_reason=reason,
-        disabled_load=True, blocked_inputs=['Enter', 'double click', 'pointer drag'],
+        blocked_inputs=['Enter', 'double click', 'pointer drag'],
         refusal_input=refusal_input,
         accepted_score_unchanged=True, native_generation=generation_before,
         rejected_commands=0, native_library=str(native), binary=str(binary),

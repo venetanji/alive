@@ -45,15 +45,15 @@ export function mountBrowser({doc,root,onLoad,onSource,onCatalog,onNavigate=()=>
   const toolbar=make('div','browser-toolbar'),refresh=make('button','browser-refresh');refresh.type='button';refresh.setAttribute('aria-label','Refresh Library');refresh.title='Refresh Library';
   const refreshIcon=doc.createElementNS('http://www.w3.org/2000/svg','svg'),refreshPath=doc.createElementNS('http://www.w3.org/2000/svg','path');
   refreshIcon.setAttribute('viewBox','0 0 18 18');refreshIcon.setAttribute('aria-hidden','true');refreshPath.setAttribute('d','M14 7A5 5 0 1 0 14 11M14 3V7H10');refreshIcon.append(refreshPath);refresh.append(refreshIcon,make('span','','Refresh Library'));
-  const body=make('div','browser-body'),nav=make('nav','browser-categories'),results=make('div','browser-results'),heading=make('div','browser-results-heading','Name'),list=make('div','browser-list'),empty=make('p','browser-empty'),footer=make('div','browser-selection'),description=make('p','browser-description'),activate=make('button','browser-load','Load'),status=make('p','browser-status');
+  const body=make('div','browser-body'),nav=make('nav','browser-categories'),results=make('div','browser-results'),heading=make('div','browser-results-heading','Name'),list=make('div','browser-list'),empty=make('p','browser-empty'),status=make('p','browser-status');
   function actionIcon(control,path){const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg'),shape=doc.createElementNS('http://www.w3.org/2000/svg','path');svg.setAttribute('viewBox','0 0 18 18');svg.setAttribute('aria-hidden','true');shape.setAttribute('d',path);svg.append(shape);control.replaceChildren(svg);}
   nav.setAttribute('aria-label','Browser categories');list.setAttribute('role','tree');list.setAttribute('aria-label','Browser results');list.tabIndex=0;
-  status.setAttribute('role','status');description.textContent='Select a device or clip';
+  status.setAttribute('role','status');
   const filters=make('div','browser-filters'),preview=make('div','browser-preview'),previewButton=make('button','','Preview');
   actionIcon(previewButton,'M5 3l9 6-9 6z');
   for(const label of ['Sounds','Character','Devices']){const filter=make('button','browser-filter',label);filter.disabled=true;filter.title='Unavailable: the catalog does not expose tags or filter groups.';filters.append(filter);}
   previewButton.disabled=true;previewButton.setAttribute('aria-label','Browser audio preview unavailable');previewButton.title='Unavailable: Browser audio preview has no provider or native contract.';preview.append(previewButton,make('span','','Audio preview unavailable'));
-  toolbar.append(search,refresh);results.append(filters,heading,list,empty);body.append(nav,results);footer.append(description,activate);results.append(footer,preview);root.append(toolbar,body,status);
+  toolbar.append(search,refresh);results.append(filters,heading,list,empty);body.append(nav,results);results.append(preview);root.append(toolbar,body,status);
   let category='all',selected=null,entries=[],state={},bundled=[],catalogState='idle',catalogError='',catalogNotices=[],requestOwner=0,key='',resultsKey='',disposed=false;const expanded=new Set();
   const categoryButtons=[];
   nav.append(make('div','browser-group-label','Library'));
@@ -64,7 +64,6 @@ export function mountBrowser({doc,root,onLoad,onSource,onCatalog,onNavigate=()=>
     const searching=!!search.value.trim();
     return filterEntries(entries,search.value,category).filter(entry=>!entry.parentId||searching||expanded.has(entry.parentId));
   }
-  function selectedEntry(){return entries.find(entry=>entry.id===selected);}
   async function ensureCatalog(refreshIndex=false){
     if(disposed||!onCatalog||(!refreshIndex&&catalogState!=='idle'))return;
     const owner=++requestOwner,previous=bundled,received=new Map();let cursor=null,revision=null;
@@ -94,8 +93,14 @@ export function mountBrowser({doc,root,onLoad,onSource,onCatalog,onNavigate=()=>
     const index=visible.findIndex(entry=>entry.id===selected),next=keyName==='Home'?0:keyName==='End'?visible.length-1:Math.max(0,Math.min(visible.length-1,index+(keyName==='ArrowUp'?-1:1)));
     choose(visible[next].id);list.querySelector?.('[aria-selected="true"]')?.scrollIntoView?.({block:'nearest'});
   }
+  function loadBlocker(entry){
+    if(entry.kind==='source')return '';
+    const apply=entry.preset&&state.presetTarget&&entry.presetProfile===state.presetTarget;
+    return deviceAdmissionReason(entry)||(apply?state.presetBlocked:entry.kind==='instrument'?state.instrumentBlocked:state.effectBlocked);
+  }
   async function load(){
-    const entry=selectedEntry();if(disposed||!entry||activate.disabled||(entry.kind!=='source'&&deviceAdmissionReason(entry)))return;
+    const entry=visibleEntries().find(item=>item.id===selected);
+    if(disposed||!entry||loadBlocker(entry))return;
     try{await (entry.kind==='source'?onSource(entry):onLoad(entry));}
     catch(error){status.textContent=String(error);status.classList.add('error');}
   }
@@ -117,12 +122,17 @@ export function mountBrowser({doc,root,onLoad,onSource,onCatalog,onNavigate=()=>
       }
       list.scrollTop=scrollTop;
     }
-    for(const row of list.children)if(row.getAttribute('data-entry'))row.setAttribute('aria-selected',String(row.getAttribute('data-entry')===selected));
-    const chosen=selectedVisible?selectedEntry():null,canApply=chosen?.preset&&!!state.presetTarget&&chosen.presetProfile===state.presetTarget,blocked=chosen&&chosen.kind!=='source'?(deviceAdmissionReason(chosen)||(canApply?state.presetBlocked:chosen.kind==='instrument'?state.instrumentBlocked:state.effectBlocked)):'';
+    const visibleById=new Map(visible.map(entry=>[entry.id,entry]));
+    for(const row of list.children){
+      const entry=visibleById.get(row.getAttribute('data-entry'));
+      if(!entry)continue;
+      row.setAttribute('aria-selected',String(entry.id===selected));
+      row.setAttribute('aria-description',loadBlocker(entry)||'');
+    }
+    const chosen=visibleById.get(selected),blocked=chosen?loadBlocker(chosen):'';
     const active=[...list.children].find(row=>row.getAttribute('data-entry')===selected&&selectedVisible);
     if(active)list.setAttribute('aria-activedescendant',active.id);else list.removeAttribute('aria-activedescendant');
     empty.hidden=visible.length>0;empty.textContent=search.value.trim()?'No results. Try another search.':category==='source'?'No clips in this project.':'No devices found.';
-    description.textContent=chosen?[chosen.description??'Saved Ultra device',chosen.reason].filter(Boolean).join(' / '):'Drag an instrument or effect onto a track';activate.disabled=!chosen||!!blocked;activate.setAttribute('aria-label',chosen?.kind==='source'?'Open Clip':canApply?'Apply Preset':chosen?.kind==='instrument'?(state.instrumentNeedsTrack?'Add Track':'Load Instrument'):'Add Effect');actionIcon(activate,'M3 9h12 M9 3v12');activate.title=blocked??activate.getAttribute('aria-label');
     list.setAttribute('aria-busy',String(catalogState==='loading'));
     status.textContent=[blocked,catalogError,catalogState==='loading'?'Loading library...':`${visible.length} ${visible.length===1?'item':'items'}`,...catalogNotices].filter(Boolean).join(' / ');status.classList.toggle('error',!!catalogError);
   }
@@ -131,8 +141,8 @@ export function mountBrowser({doc,root,onLoad,onSource,onCatalog,onNavigate=()=>
   search.addEventListener('keydown',event=>{if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();move(event.key);list.focus();}else if(event.key==='Escape'){event.preventDefault();search.value='';paint();}});
   list.addEventListener('keydown',event=>{if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();move(event.key);}else if(['ArrowLeft','ArrowRight'].includes(event.key)){const visible=visibleEntries(),entry=visible.find(item=>item.id===selected)??visible[0];if(entry?.parentId&&event.key==='ArrowLeft'){event.preventDefault();choose(entry.parentId);}
     else if(entry&&!entry.parentId&&entry.kind!=='source'){event.preventDefault();selected=entry.id;expand(entry.id,event.key==='ArrowRight');}}else if(event.key===' '){event.preventDefault();const visible=visibleEntries();if(!visible.some(entry=>entry.id===selected)&&visible.length)choose(visible[0].id);}else if(event.key==='Enter'){event.preventDefault();load();}});
-  const preserve=event=>{if(!root.contains(doc.activeElement)&&!activate.contains(event.target))onNavigate();};
+  const preserve=()=>{if(!root.contains(doc.activeElement))onNavigate();};
   root.addEventListener('pointerdown',preserve,true);
-  refresh.addEventListener('click',()=>{ensureCatalog(true);});activate.addEventListener('click',load);paint();ensureCatalog();
+  refresh.addEventListener('click',()=>{ensureCatalog(true);});paint();ensureCatalog();
   return{render:update,dispose(){disposed=true;requestOwner++;root.removeEventListener('pointerdown',preserve,true);}};
 }

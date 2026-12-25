@@ -56,8 +56,8 @@ test('catalog loads and searches additional pages without losing loaded results'
 for(const overrides of [{path:null,qualification:'candidate',availability:'unavailable'},{qualification:'unsupported'},{availability:'unavailable'},{path:' '},{kind:'midiEffect'}])test(`unavailable ${JSON.stringify(overrides)} blocks button keyboard double-click and drag activation`,async()=>{
   const entry=catalogEntry({id:'live:analog',name:'Analog',reason:'Save a qualified Analog device first',...overrides});
   const page=browserHarness(()=>Promise.resolve(catalogPage([entry])));await settle();const row=page.row('live:analog');assert.ok(row);
-  await row.fire('click');assert.match(page.byClass('browser-description').textContent,/Save a qualified Analog/);assert.equal(page.byClass('browser-load').disabled,true);assert.equal(row.draggable,false);
-  await page.byClass('browser-load').fire('click');await page.byClass('browser-list').fire('keydown',{key:'Enter'});await row.fire('dblclick');let prevented=false;await row.fire('dragstart',{preventDefault(){prevented=true;}});
+  await row.fire('click');assert.match(page.byClass('browser-status').textContent,/Save a qualified Analog/);assert.match(row.getAttribute('aria-description'),/Save a qualified Analog/);assert.equal(row.draggable,false);
+  await page.byClass('browser-list').fire('keydown',{key:'Enter'});await row.fire('dblclick');let prevented=false;await row.fire('dragstart',{preventDefault(){prevented=true;}});
   assert.equal(prevented,true);assert.equal(page.loads.length,0);assert.equal(page.drags.length,0);page.browser.dispose();
 });
 test('refresh owns responses preserves stable selection and ignores stale failures and pages',async()=>{
@@ -878,14 +878,14 @@ test('browser can fill a rootless MIDI track at eight logical tracks while enfor
   for(let i=3;i<=8;i++)initial.document.tracks.push({id:`track-${i}`,name:`Audio ${i}`,color:'#91b9ed',chain:{kind:'audio'},effects:[],gain:1,mute:false,solo:false,slots:[null,null,null,null]});
   const page=dom('./alive.html'),native=backend(initial),view=mountAlive({...page,invoke:native.invoke});await settle();
   const row=descendants(page.ids.get('browser-library')).find(e=>e.className==='browser-result'&&e.getAttribute('data-entry')?.startsWith('device:'));
-  assert.ok(row);await row.fire('click');const load=descendants(page.ids.get('browser-library')).find(e=>e.className==='browser-load');
-  assert.equal(page.ids.get('add-track').disabled,false);assert.equal(load.disabled,false);
+  assert.ok(row);await row.fire('click');const list=descendants(page.ids.get('browser-library')).find(e=>e.className==='browser-list');const blocked=()=>!!list.children.find(e=>e.getAttribute('data-entry')===row.getAttribute('data-entry')).getAttribute('aria-description');
+  assert.equal(page.ids.get('add-track').disabled,false);assert.equal(blocked(),false);
   assert.equal(page.ids.get('insert-audio-track').disabled,true);assert.equal(page.ids.get('insert-midi-track').disabled,true);
-  await load.fire('click');assert.equal(native.calls.find(c=>c.name==='alive_device')?.args.trackId,'track-1');assert.deepEqual(native.calls.filter(c=>c.name==='alive_workspace_track'),[]);
-  await page.find('Select Harmony slot 1').fire('click');assert.equal(page.ids.get('add-track').disabled,true);assert.equal(load.disabled,true);
-  await page.find('Select Pulse slot 1').fire('click');assert.equal(load.disabled,false);
+  await list.fire('keydown',{key:'Enter'});assert.equal(native.calls.find(c=>c.name==='alive_device')?.args.trackId,'track-1');assert.deepEqual(native.calls.filter(c=>c.name==='alive_workspace_track'),[]);
+  await page.find('Select Harmony slot 1').fire('click');assert.equal(page.ids.get('add-track').disabled,true);assert.equal(blocked(),true);
+  await page.find('Select Pulse slot 1').fire('click');assert.equal(blocked(),false);
   native.snapshot.capabilities.maxDevices=1;native.snapshot.snapshotSequence='2';await view.refresh();
-  assert.equal(page.ids.get('add-track').disabled,true);assert.equal(load.disabled,true);view.dispose();
+  assert.equal(page.ids.get('add-track').disabled,true);assert.equal(blocked(),true);view.dispose();
 });
 test('blank MIDI time drag then Ctrl+L sets independent occurrence loop and preserves source and End',async()=>{
   const initial=workspaceState(),original=structuredClone(initial.document.sources[0]),page=dom('./alive.html'),native=timelineBackend(initial),view=mountAlive({...page,invoke:native.invoke});await settle();
@@ -971,7 +971,7 @@ test('fresh project fetches its device catalog once without category interaction
   const page=dom('./alive.html'),native=backend(initial);let fetches=0;
   const view=mountAlive({...page,invoke:(name,args)=>{if(name==='alive_browser_catalog'){fetches++;assert.deepEqual(args,{request:{refresh:false,cursor:null}});return Promise.resolve(catalogPage([catalogEntry()]));}return native.invoke(name,args);}});await settle();
   assert.equal(page.find('Fresh Synth').draggable,true);await view.refresh();assert.equal(fetches,1);
-  await page.find('Fresh Synth').fire('click');assert.equal(descendants(page.ids.get('browser-library')).find(e=>e.className==='browser-load').attrs['aria-label'],'Load Instrument');view.dispose();
+  await page.find('Fresh Synth').fire('click');assert.equal(page.find('Fresh Synth').getAttribute('aria-description'),'');view.dispose();
 });
 function workspaceState(editor=false){
   const document=JSON.parse(readFileSync(new URL('../../alive/examples/two-instruments.alive',import.meta.url),'utf8')).score,patch=JSON.parse(readFileSync(new URL('../examples/subtractive.ultra',import.meta.url),'utf8'));

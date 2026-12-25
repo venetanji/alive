@@ -622,6 +622,24 @@ test('contextual Help keeps a stable accessible name while describing a device c
   expect(await page.evaluate(()=>window.calls.filter(c=>c.name!=='alive_current'))).toEqual([]);
 });
 
+for(const width of [800,1280])test(`File menu lines up icons, labels and shortcuts at ${width}px`,async({page})=>{
+  await page.setViewportSize({width,height:width===800?600:800});await openSession(page);
+  await expect(page.locator('.browser-selection,.browser-load')).toHaveCount(0);
+  await expect(page.getByText('Drag an instrument or effect onto a track')).toHaveCount(0);
+  const corners=await page.locator('#workspace-browser,.workspace-column,#clip-detail,#device-detail,#master-detail,#info-view').evaluateAll(items=>items.map(item=>getComputedStyle(item).borderTopLeftRadius));
+  expect(new Set(corners)).toEqual(new Set(['4px']));
+  await openMenuGroup(page,'File');
+  const menu=page.locator('#file-menu');
+  for(const id of ['save','save-as']){
+    const item=menu.locator('#'+id);
+    const [icon,label,key]=await Promise.all(['svg','span','kbd'].map(selector=>item.locator(selector).boundingBox()));
+    expect(icon.x+icon.width+5).toBeLessThanOrEqual(label.x);
+    expect(label.x+label.width+10).toBeLessThanOrEqual(key.x);
+    for(const box of [icon,key])expect(Math.abs(box.y+box.height/2-label.y-label.height/2)).toBeLessThanOrEqual(1);
+  }
+  expect(await menu.evaluate(item=>item.scrollWidth<=item.clientWidth)).toBe(true);
+});
+
 test('Create menu keeps shortcut text aligned with its command',async({page})=>{
   await page.setViewportSize({width:800,height:600});await openSession(page);await openMenuGroup(page,'Create');
   const item=page.getByRole('button',{name:'Insert MIDI Track',exact:true}).last(),bounds=await item.boundingBox(),key=await item.locator('kbd').boundingBox();
@@ -1190,12 +1208,12 @@ for(const size of [{width:800,height:600},{width:1280,height:800}])test(`catalog
   await page.getByRole('button',{name:'Browse Instruments',exact:true}).click();
   const search=page.getByRole('searchbox',{name:'Search browser'});await search.fill('Analog');
   const analog=page.getByRole('treeitem',{name:'Analog',exact:true});await analog.click();
-  await expect(analog).toHaveAttribute('draggable','false');await expect(page.locator('.browser-description')).toContainText('Save a qualified Analog');await expect(page.locator('.browser-load')).toBeDisabled();
+  await expect(analog).toHaveAttribute('draggable','false');await expect(page.locator('.browser-status')).toContainText('Save a qualified Analog');await expect(analog).toHaveAttribute('aria-description',/Save a qualified Analog/);
   await page.getByRole('tree',{name:'Browser results'}).press('Enter');await analog.dblclick();
   const dataTransfer=await page.evaluateHandle(()=>new DataTransfer());await analog.dispatchEvent('dragstart',{dataTransfer});await page.locator('.track').first().dispatchEvent('drop',{dataTransfer});
   expect(await dataTransfer.evaluate(data=>data.types.length)).toBe(0);await dataTransfer.dispose();
   await refresh.click();await expect(analog).toHaveAttribute('aria-selected','true');await expect(page.locator('.browser-status')).toContainText('depth bound');await expect(tempo).toHaveValue('133');
-  await expect(search).toBeInViewport({ratio:1});await expect(refresh).toBeInViewport({ratio:1});await expect(page.locator('.browser-description')).toBeInViewport({ratio:1});await expect(page.locator('.browser-load')).toBeInViewport({ratio:1});
+  await expect(search).toBeInViewport({ratio:1});await expect(refresh).toBeInViewport({ratio:1});await expect(page.locator('.browser-status')).toBeInViewport({ratio:1});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight)).toBe(true);
   expect(await page.evaluate(()=>JSON.stringify(window.sessionSnapshot.document))).toBe(before);expect(await page.evaluate(()=>window.calls.filter(c=>c.name!=='alive_current'))).toEqual([]);
   mkdirSync('/tmp/alive-device-catalog-ui-20261031',{recursive:true});await page.screenshot({path:`/tmp/alive-device-catalog-ui-20261031/catalog-${size.width}x${size.height}.png`});
@@ -1212,23 +1230,23 @@ for(const size of [{width:800,height:600},{width:1280,height:800}])test(`unfilte
   await expect(last).toHaveCount(1);await first.click();
   const geometry=()=>page.evaluate(()=>{
     const box=selector=>{const r=document.querySelector(selector).getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height,bottom:r.bottom};},list=document.querySelector('.browser-list');
-    const footers=['.browser-description','.browser-load','.browser-status'].map(selector=>{
+    const footers=['.browser-status'].map(selector=>{
       const element=document.querySelector(selector),r=element.getBoundingClientRect(),samples=[.2,.5,.8].map(fraction=>{
         const stack=document.elementsFromPoint(r.x+r.width*fraction,r.y+r.height/2);
         return{owned:element.contains(stack[0]),rows:stack.filter(hit=>hit.closest('.browser-result')).length};
       });return{selector,samples};
-    });return{body:box('.browser-body'),results:box('.browser-results'),list:box('.browser-list'),selection:box('.browser-selection'),scrollHeight:list.scrollHeight,clientHeight:list.clientHeight,scrollTop:list.scrollTop,footers};
+    });return{body:box('.browser-body'),results:box('.browser-results'),list:box('.browser-list'),status:box('.browser-status'),scrollHeight:list.scrollHeight,clientHeight:list.clientHeight,scrollTop:list.scrollTop,footers};
   });
   mkdirSync('/tmp/alive-device-catalog-ui-20261031',{recursive:true});
   const initial=await geometry();await page.screenshot({path:`/tmp/alive-device-catalog-ui-20261031/unfiltered-initial-${size.width}x${size.height}.png`});
-  expect(initial.results.bottom,JSON.stringify(initial)).toBeLessThanOrEqual(initial.body.bottom+1);expect(initial.list.bottom).toBeLessThanOrEqual(initial.selection.y+1);
+  expect(initial.results.bottom,JSON.stringify(initial)).toBeLessThanOrEqual(initial.body.bottom+1);expect(initial.list.bottom).toBeLessThanOrEqual(initial.status.y+1);
   expect(initial.scrollHeight).toBeGreaterThan(initial.clientHeight*2);
   for(const footer of initial.footers)for(const sample of footer.samples){expect(sample.owned,footer.selector).toBe(true);expect(sample.rows,footer.selector).toBe(0);}
   await last.scrollIntoViewIfNeeded();await last.click();await expect(last).toHaveAttribute('aria-selected','true');await expect(last).toBeInViewport({ratio:1});
   const scrolled=await geometry();expect(scrolled.scrollTop).toBeGreaterThan(0);
   for(const footer of scrolled.footers)for(const sample of footer.samples){expect(sample.owned,footer.selector).toBe(true);expect(sample.rows,footer.selector).toBe(0);}
-  await page.locator('.browser-description').click();await page.locator('.browser-status').click();await expect(last).toHaveAttribute('aria-selected','true');
-  await expect(page.locator('.browser-description')).toContainText('Save a qualified device');await expect(page.locator('.browser-load')).toBeDisabled();
+  await page.locator('.browser-status').click();await expect(last).toHaveAttribute('aria-selected','true');
+  await expect(page.locator('.browser-status')).toContainText('Save a qualified device');await expect(last).toHaveAttribute('aria-description',/Save a qualified device/);
   expect(await page.evaluate(()=>window.calls.filter(c=>c.name!=='alive_current'))).toEqual([]);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight)).toBe(true);
   await page.screenshot({path:`/tmp/alive-device-catalog-ui-20261031/unfiltered-scrolled-${size.width}x${size.height}.png`});
@@ -1288,7 +1306,7 @@ for(const selected of ['audio','occupied MIDI'])test(`automatic instrument activ
 test('fresh MIDI tracks expose the library immediately and accept a browser instrument on the dropped-on track',async({page})=>{
   await openSession(page,{emptyDevices:true});
   const device=page.getByRole('treeitem',{name:'Subtractive',exact:true});await expect(device).toBeVisible();
-  await device.click();await expect(page.getByRole('button',{name:'Load Instrument',exact:true})).toBeEnabled();
+  await device.click();await expect(device).toHaveAttribute('aria-description','');
   await device.dragTo(page.locator('.track[data-track-id="track-2"] .track-name'));
   await expect(page.locator('#chain-title')).toHaveText('Harmony chain');await expect(page.locator('#device-detail')).toBeVisible();
   const calls=await page.evaluate(()=>window.calls.filter(c=>c.name==='alive_device'));

@@ -27,7 +27,6 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
   let clipTimeSelection=null,regionPreview=null,stretchPreview=null,clipSelectionScope='',timeline,clipView,sourceSelection=null,activeEditSource=null;
   const workspace=mountWorkspace({doc,win,onNavigate:()=>{timeline?.cancel();timeline?.render();}});
   const transportOptions=mountTransportOptions(doc,{onClose:workspace.park,onOpen:workspace.restore});
-  const commandMenus=mountCommandMenus({doc,park:()=>workspace.preserveFocused(),native:!!invoke});
   const displayOptions=mountDisplayOptions(doc,{park:()=>workspace.preserveFocused()});
   const audioDetails=$('audio-details'),audioDisclosure=audioDetails.querySelector('summary');
   const audioExpanded=()=>audioDisclosure.setAttribute('aria-expanded',String(!!audioDetails.open));
@@ -84,6 +83,8 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
   for(const[id,kind]of Object.entries({'toggle-browser':'browser','view-session':'session','view-arrangement':'arrangement','toggle-detail':'detail','add-track':'instrument','add-effect':'effect','new':'file','open':'file','save':'save','save-as':'save','edit-device':'edit','undo':'undo','redo':'redo'}))decorate($(id),kind,$(id).textContent,{only:id==='edit-device'});
   for(const[id,kind]of [['add-note','edit'],['timeline-fit','detail'],['timeline-loop-selection','reset']])decorate($(id),kind,$(id).getAttribute('aria-label'),{only:true});
   for(const[id,kind]of [['start','play'],['stop','stop']])decorate($(id),kind,id==='start'?'Start':'Stop',{only:true});
+  // Add shortcut elements after decoration reads the plain File labels.
+  const commandMenus=mountCommandMenus({doc,park:()=>workspace.preserveFocused(),native:!!invoke});
   const quantizations=[['none','None'],['thirtySecond','1/32'],['sixteenth','1/16'],['eighth','1/8'],['quarter','1/4'],['half','1/2'],['bar1','1 Bar'],['bar2','2 Bars'],['bar4','4 Bars'],['bar8','8 Bars']];
   const gridLabel=value=>quantizations.find(([key])=>key===value)?.[1]??'1 Bar';
   const effectiveGrid=id=>model.snapshot()?.launch?.clipQuantization?.find(o=>o.occurrenceId===id&&o.quantization!=='global')?.quantization??model.snapshot()?.launch?.globalQuantization??'bar1';

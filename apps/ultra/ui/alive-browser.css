@@ -1,4 +1,4 @@
-#workspace-browser{padding:0;display:flex;flex-direction:column;background:#393939;border:1px solid #686866;border-radius:4px;overflow:hidden;container-type:size}
+#workspace-browser{padding:0;display:flex;flex-direction:column;background:#393939;border:1px solid #686866;overflow:hidden;container-type:size}
 #workspace-browser>h2{font-size:11px;letter-spacing:.02em;color:var(--muted);margin:0;padding:8px 9px 5px;font-weight:400}
 #browser-library{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden}
 .browser-toolbar{padding:3px;display:flex;align-items:center;gap:3px;border-bottom:2px solid #292929;flex:none}
@@ -29,9 +29,6 @@
 #workspace-browser .browser-result.unavailable:not([aria-selected=true]){color:var(--muted)}
 .browser-glyph.source:after{content:'';position:absolute;inset:3px 2px;border-top:1px solid currentColor}
 .browser-empty{font-size:11px;line-height:1.5;color:var(--muted);padding:10px 7px;margin:0}
-.browser-selection{border-top:3px solid #292929;padding:5px;background:#3b3b3b}
-.browser-description{font-size:11px;line-height:1.5;min-height:16px;max-height:48px;overflow:auto;margin:0 0 5px;color:var(--muted);overflow-wrap:anywhere}
-#workspace-browser .browser-load{margin:0;justify-content:center;font-size:11px;min-height:20px}
 .browser-status{min-height:20px;max-height:40px;overflow:auto;flex:none;margin:0;padding:3px 5px;font-size:10px;color:var(--muted);border-top:1px solid var(--line);overflow-wrap:anywhere}
 .browser-status.error{color:var(--error)}
 .browser-files{flex:none;padding:7px;border-top:1px solid var(--line)}
@@ -49,7 +46,7 @@
 .browser-preview{display:flex;align-items:center;gap:5px;height:27px;min-height:27px;padding:3px 5px;border-top:1px solid #292929;background:#3a3a3a;font-size:10px;color:var(--muted)}
 #workspace-browser .browser-preview button{width:auto;min-height:19px;height:19px;margin:0;padding:0 4px;font-size:10px}
 @container(max-width:310px){.browser-body{grid-template-columns:109px minmax(0,1fr)}#workspace-browser .browser-category{font-size:10px}}
-@container(max-height:330px){.browser-filters,.browser-preview{display:none}.browser-status{min-height:16px;height:16px}.browser-selection{padding:2px 5px}.browser-description{max-height:16px;min-height:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.browser-toolbar{padding:3px}.browser-results-heading{padding:2px 5px}}
+@container(max-height:330px){.browser-filters,.browser-preview{display:none}.browser-status{min-height:16px;height:16px}.browser-toolbar{padding:3px}.browser-results-heading{padding:2px 5px}}
 
 .browser-result[aria-level="2"]{padding-inline-start:18px}
 .device-card-header .analog-preset-picker{flex:0 1 15em;min-width:5em;max-width:40%}
