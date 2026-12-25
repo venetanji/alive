@@ -1,4 +1,69 @@
-# Import Installed Live Devices
+# Import installed Live devices
+
+## Early alpha quick start
+
+Alive and Ultra run standalone. This optional command reads a Windows
+Live 12 Suite installation you already have. The experimental instrument
+adapter is for **Linux x86-64**. The tested source is Live 12.4.16. The
+script verifies the exact DLLs, GUI and Graphics archives against the
+three profiles. An updated installation can differ. Wine need not run.
+
+Use Node 22 or newer and Python 3.10 or newer. Drum Racks also require
+NumPy for that Python and FFmpeg on PATH. From the repository root, set
+the installation path to the directory containing Program and Resources.
+
+```sh
+export LIVE_ROOT="$HOME/.wine-ableton/drive_c/ProgramData/Ableton/Live 12 Suite"
+export ULTRA_LIVE_RESOURCES="$LIVE_ROOT/Resources"
+node apps/ultra/import-live.mjs "$LIVE_ROOT"
+node apps/ultra/import-live.mjs "$LIVE_ROOT" --apply
+```
+
+The first command checks prerequisites without writing the library. The
+second builds the three instrument files and preset catalogs, then converts
+the installed Core Library drum samples. Allow time and disk space for
+sample conversion. To try just one kit first, use this **instead of** the
+second command.
+
+```sh
+node apps/ultra/import-live.mjs "$LIVE_ROOT" --drums-only --kit "505 Core Kit" --apply
+```
+
+Use `--instruments-only` to skip sample conversion. The default root is
+`~/.local/share/alive`. Set an absolute `XDG_DATA_HOME` before both import
+and playback for a separate library. The importer writes beneath its
+`alive` directory. Existing instrument files are kept. If a generated
+preset catalog differs, inspect it first and add `--refresh-presets` to
+replace the catalog. Already written files remain after a later error.
+Correct the cause and rerun. See `presets/drum-racks-inventory.json` for
+per-kit omissions. Do not move or share the generated files or samples.
+
+### Play the results
+
+For the three native instruments use this opt-in source build. The standard
+desktop packages use the standalone configuration. Keep the resources
+variable set when launching from a custom installation.
+
+```sh
+bash apps/alive/build.sh --with-live
+bash apps/alive/run.sh
+# Or open an instrument in Ultra, then choose Perform.
+bash apps/ultra/run.sh "${XDG_DATA_HOME:-$HOME/.local/share}/alive/devices/Analog.ultra"
+```
+
+In Alive, open Instruments, expand Analog, Electric or Tension and load
+a sound. The experimental profile allows two native instruments at once.
+Drum Racks use converted samples. Check the pads and try a new MIDI clip.
+Rack layers omit the surrounding chain and macros. Max devices have a
+separate [source inspection path](#max-for-live-source-import).
+
+A clean Analog import uses the same four envelope flags and 12.1 pitch
+bend test value as the playable Alive test instrument. These five runtime
+fields are absent from the saved preset. Exact Live initialization and MPE
+remain unverified. The low-level seed mode below preserves an existing
+custom source instead.
+
+## Inventory and production qualification
 
 `import-live-library.py` inventories a local Live installation without loading
 its binaries or starting audio. It generates ordinary saved Ultra devices only
@@ -10,7 +75,7 @@ Run an inventory first:
 
 ```sh
 python3 -B apps/ultra/import-live-library.py \
-  '/home/venetanji/.wine-ableton/drive_c/ProgramData/Ableton/Live 12 Suite' \
+  "$LIVE_ROOT" \
   --dry-run --report /absolute/private/live-inventory.json
 ```
 
@@ -52,7 +117,7 @@ the file reasons separately from filesystem scan completion. An inventory
 entry alone does not provide a playable sound.
 
 To refresh the installed experimental catalogs from the same Live release,
-run the following commands from the integration checkout. Analog needs its
+run the following commands from the integration checkout. The low-level Analog command shown here reads its
 existing validated Analog.ultra seed. The importers read the Core Library,
 Factory Packs and User Library. Use `--output` for a private staging location
 when checking a new library. The audio probes in `tests/verify_analog_preset_audio.py`

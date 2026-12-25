@@ -59,6 +59,15 @@ test('imports factory first, uses the explicit seed for unrepresented slots and 
   assert.ok(report.omitted.some(({reason})=>/Unsupported Ableton XML major version/.test(reason)));
   assert.ok(report.omitted.some(({reason})=>/DTD/.test(reason)));
 
+  const fresh=join(root,'Analog.ultra'),freshCatalog=join(root,'fresh.json');
+  await run(process.execPath,[script,'--core',core,'--pack',pack,'--user',user,'--device',fresh,'--output',freshCatalog]);
+  const devicePatch=JSON.parse(await readFile(fresh,'utf8'));
+  const first=JSON.parse(await readFile(freshCatalog,'utf8')).presets[0];
+  assert.equal(devicePatch.device.id,'org.alive.analog-test');
+  assert.deepEqual(devicePatch.nodes[0].params.state.values,first.values);
+  assert.deepEqual([87,99,170,182,194].map(i=>first.values[i]),[1,1,1,1,Math.fround(12.1)]);
+  assert.equal(first.values[2],.25);
+
   const branch=value=>`<InstrumentBranchPreset><DevicePresets><AbletonDevicePreset><Device>${value.match(/<UltraAnalog>.*<\/UltraAnalog>/)[0]}</Device></AbletonDevicePreset></DevicePresets></InstrumentBranchPreset>`;
   const rack=`<Ableton MajorVersion="5"><GroupDevicePreset><BranchPresets>${branch(preset(.5))}${branch(preset(.25))}</BranchPresets></GroupDevicePreset></Ableton>`;
   await writeFile(join(pack,'Layered.adg'),gzipSync(rack));

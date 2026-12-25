@@ -35,7 +35,7 @@ function importPreset(record, factory, {readModel, buildState}) {
   };
 }
 
-function makeDevice(values, identity) {
+export function makeDevice(values, identity, id = 'org.alive.' + identity.device.toLowerCase()) {
   const {device, version, profile, dllSha256, guiSha256, graphicsSha256} = identity;
   return {
     version: 1,
@@ -49,7 +49,7 @@ function makeDevice(values, identity) {
     edges: [0, 1].map(channel => ({from: 1, outlet: channel, to: 2, inlet: channel})),
     presentation: {version: 1, openOnLoad: false, size: {width: 640, height: 120}, items: []},
     device: {
-      id: 'org.alive.' + device.toLowerCase(), name: device, version: 2, kind: 'instrument',
+      id, name: device, version: 2, kind: 'instrument',
       audio: {input: null, output: {channels: 2, layout: 'stereo'}},
       midi: {input: {kind: 'nativeInstrument', node: 1, inlet: 0, profile, profileVersion: version}, output: null},
       parameters: [], presets: [],

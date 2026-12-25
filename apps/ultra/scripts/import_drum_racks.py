@@ -456,6 +456,8 @@ def import_kit(path, core, destination, assets, ffmpeg, *, preserve_installed=Fa
                     report.update(device=str(old), sha256=sha, padNames=labels,
                                   sourceSha256=hashlib.sha256(canonical.encode()).hexdigest())
                     return report
+        if device_path.is_symlink() or (device_path.exists() and device_path.read_bytes() != encoded):
+            raise ValueError('Existing Drum Rack has different content. Move it before importing.')
         write_private(device_path, encoded)
         report.update(device=str(device_path), sha256=digest)
     return report

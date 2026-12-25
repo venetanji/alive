@@ -8,7 +8,10 @@ if [ ! -x "$D/rust/bin/cargo" ] || [ ! -f "$ROOT/experiments/faust-reference/.de
 fi
 export PATH="$D/cmake-3.31.6-linux-x86_64/bin:$D/rust/bin:$PATH"
 export CARGO_HOME="${CARGO_HOME:-$D/cargo}"
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+live=OFF
+if [[ ${1:-} == --with-live ]]; then live=ON; shift; fi
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DULTRA_EXTERNAL_DEVICE_EXPERIMENTAL="$live" -DULTRA_ALIVE_NATIVE_TEST="$live"
 cmake --build build --target ultra-diagnostic -j "${JOBS:-4}"
 if [ "${1:-}" = --native-only ]; then exit 0; fi
 export ULTRA_NATIVE_LIB_DIR="$PWD/build"
