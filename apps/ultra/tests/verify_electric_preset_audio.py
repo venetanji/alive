@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Qualify local Electric preset vectors with the native adapter and ordinary MIDI."""
+"""Qualify local Electric or Tension preset vectors with the native adapter and ordinary MIDI."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -25,7 +25,7 @@ class Parameter(c.Structure):
                 ("max", c.c_float), ("auxiliary", c.c_float)]
 
 
-class ElectricAdapter(Adapter):
+class InstrumentAdapter(Adapter):
     def __init__(self, library, contract):
         super().__init__(library)
         self.contract = contract
@@ -34,19 +34,23 @@ class ElectricAdapter(Adapter):
     def validate_descriptors(self, device):
         descriptors = self.contract["descriptors"]
         if self.count(device) != len(descriptors):
-            raise RuntimeError("Electric parameter count changed")
+            raise RuntimeError("Instrument parameter count changed")
         for expected in descriptors:
             index = expected["index"]
             actual = Parameter()
-            if (not self.parameter(device, index, c.byref(actual)) or actual.initialized != 1
+            if (not self.parameter(device, index, c.byref(actual)) or actual.initialized != expected.get("initialized", 1)
                     or any(getattr(actual, key) != value for key, value in expected.items())):
                 raise RuntimeError(f"descriptor identity differs at slot {index}")
 
     def initialize(self, device, values):
         for index, value in enumerate(values):
+            if not self.contract["descriptors"][index].get("initialized", 1):
+                continue
             if not self.write(device, index, c.c_float(value)):
                 raise RuntimeError(f"command refused for slot {index}: {self.error(device).decode()}")
         for index, value in enumerate(values):
+            if not self.contract["descriptors"][index].get("initialized", 1):
+                continue
             commanded = c.c_float()
             if not self.read(device, index, c.byref(commanded)) or commanded.value != c.c_float(value).value:
                 raise RuntimeError(f"commanded state differs at slot {index}")
@@ -78,7 +82,8 @@ class ElectricAdapter(Adapter):
                     if not self.render(device, size, left, right, midi, int(midi is not None)):
                         raise RuntimeError(f"render refused at frame {position}: {self.error(device).decode()}")
             return {**stereo_measure(pcm[:, :idle_frames], pcm[:, idle_frames:off], pcm[:, off:]),
-                    "descriptor_count": len(self.contract["descriptors"]), "commanded_ack_count": len(values),
+                    "descriptor_count": len(self.contract["descriptors"]), "commanded_ack_count": sum(
+                        row.get("initialized", 1) for row in self.contract["descriptors"]),
                     "open_and_initialize_ms": round((prepared - opened) * 1000, 3),
                     "render_ms": round((time.monotonic() - prepared) * 1000, 3)}
         finally:
@@ -96,7 +101,12 @@ def stereo_measure(idle, hold, tail):
     return result
 
 
-def read_contract():
+def read_contract(instrument="electric"):
+    if instrument == "tension":
+        facts = Path(__file__).resolve().parents[1] / "ui/live-profiles/tension/profile.mjs"
+        code = """const {tensionProfile, tensionDescriptors} = await import(process.argv[1]);
+console.log(JSON.stringify({identity: tensionProfile, descriptors: tensionDescriptors}));"""
+        return json.loads(subprocess.check_output(["node", "--input-type=module", "-e", code, facts.as_uri()]))
     facts = Path(__file__).resolve().parents[1] / "ui/live-profiles/electric/facts.mjs"
     code = """const {electricIdentity, electricDescriptors} = await import(process.argv[1]);
 console.log(JSON.stringify({identity: electricIdentity, descriptors: electricDescriptors}));"""
@@ -112,27 +122,29 @@ def read_catalog(path, contract):
     identity = contract["identity"]
     descriptors = contract["descriptors"]
     if catalog["version"] != identity["version"] or catalog["profile"] != identity["profile"]:
-        raise ValueError("invalid Electric catalog version or profile")
+        raise ValueError("invalid instrument catalog version or profile")
     rows = catalog["presets"]
     if not isinstance(rows, list) or not 1 <= len(rows) <= 2048:
-        raise ValueError("invalid Electric catalog preset count")
+        raise ValueError("invalid instrument catalog preset count")
     keys = set()
+    integer_slots = {0, 23, 30, 32} if identity["device"] == "Electric" else {121}
     for row in rows:
         name, category, values = row["name"], row["category"], row["values"]
         if (not isinstance(name, str) or not name or not isinstance(category, str) or not category
                 or (category, name) in keys or not isinstance(values, list) or len(values) != len(descriptors)):
-            raise ValueError("invalid Electric catalog row")
+            raise ValueError("invalid instrument catalog row")
         keys.add((category, name))
         for value, signature in zip(values, descriptors, strict=True):
             if (type(value) not in (int, float) or not math.isfinite(value)
                     or not signature["min"] <= value <= signature["max"]
-                    or (signature["index"] in (0, 23, 30, 32) and int(value) != value)):
-                raise ValueError(f"invalid Electric value at slot {signature['index']}")
+                    or (not signature.get("initialized", 1) and value != 0)
+                    or ((signature["index"] in integer_slots or signature["kind"] == 3) and int(value) != value)):
+                raise ValueError(f"invalid instrument value at slot {signature['index']}")
     return rows, hashlib.sha256(contents).hexdigest()
 
 
 def verify_preset(args, contract, row):
-    adapter = ElectricAdapter(args.native, contract)
+    adapter = InstrumentAdapter(args.native, contract)
     observations = [adapter.audio(args.dll, row["values"], note, args.tail_seconds * SAMPLE_RATE) for note in NOTES]
     pitch = pitch_interval(observations)
     return {"observations": dict(zip(NOTES, observations)),
@@ -163,6 +175,7 @@ def file_hash(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--instrument", choices=("electric", "tension"), default="electric")
     parser.add_argument("--native", type=Path)
     parser.add_argument("--dll", type=Path)
     parser.add_argument("--catalog", type=Path)
@@ -194,11 +207,11 @@ def main():
             return 1
     if not args.catalog or not args.report:
         parser.error("pass --catalog and --report")
-    contract = read_contract()
+    contract = read_contract(args.instrument)
     rows, catalog_hash = read_catalog(args.catalog, contract)
     native_hash, dll_hash = file_hash(args.native), file_hash(args.dll)
     if dll_hash != contract["identity"]["dllSha256"]:
-        raise RuntimeError("installed Electric DLL identity differs")
+        raise RuntimeError("installed instrument DLL identity differs")
     started = time.monotonic()
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(lambda pair: run_worker(args, contract, *pair), enumerate(rows)))

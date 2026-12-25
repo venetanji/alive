@@ -1,3 +1,4 @@
+import {encodeAasGroup} from '../aas-encoding.mjs';
 import {analogDescriptors} from './facts.mjs';
 import {analogNativeVectorFacts} from './native-vector.mjs';
 import {validateAnalogDescriptors, validateAnalogState, patchAnalogState} from './state.mjs';
@@ -60,7 +61,7 @@ function nativeValue(index, value) {
 }
 
 export function encodeAnalogCurrentParameter(key, value, secondaryValue) {
-  const row = mapping(key), input = modelValue(row, value), index = row.index;
+  const row = mapping(key), input = modelValue(row, value);
   let toggle;
   if (row.kind === 2) {
     if (row.source.toggleType === 'bool' ? typeof secondaryValue !== 'boolean' : secondaryValue !== 0 && secondaryValue !== 1) {
@@ -68,11 +69,7 @@ export function encodeAnalogCurrentParameter(key, value, secondaryValue) {
     }
     toggle = Boolean(secondaryValue);
   }
-  const updates = row.kind === 1 ? [{index, value: Math.abs(input)}, {index: index + 1, value: input < 0 ? 1 : 0}]
-    : row.kind === 2 ? [{index, value: toggle ? input + 1 : 0}]
-    : row.kind === 3 ? [{index, value: input >> 1}, {index: index + 1, value: input & 1}]
-    : row.kind === 5 ? [{index, value: Math.max(input - 1, 0)}, {index: row.extraIndex, value: input > .5 ? 1 : 0}]
-    : [{index, value: row.kind === 6 ? Math.fround(input * row.multiply + row.offset) : input}];
+  const updates = encodeAasGroup(row, input, toggle);
   return updates.map(update => ({index: update.index, value: nativeValue(update.index, update.value)}));
 }
 

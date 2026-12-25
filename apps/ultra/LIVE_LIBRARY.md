@@ -62,6 +62,7 @@ and `tests/verify_electric_preset_audio.py` accept `--native`, `--dll`,
 ```sh
 node apps/ultra/scripts/import-analog-presets.mjs
 node apps/ultra/scripts/import-electric-presets.mjs
+node apps/ultra/scripts/import-tension-presets.mjs
 python3 -B apps/ultra/scripts/import-drum-racks.py
 ```
 
@@ -69,7 +70,21 @@ python3 -B apps/ultra/scripts/import-drum-racks.py
 numbered in document order when the same model occurs more than once.
 The sound uses the saved manual values without the surrounding chain,
 macros, effects, sends or key zones. Drum racks use a separate sampled
-approximation. Tension currently has the authored **Alive Init** only.
+approximation. Tension includes its authored **Alive Init** alongside the
+imported sounds. A fresh install can create the instrument with
+`--device "$HOME/.local/share/alive/devices/Tension.ultra"`. Omit that option
+to preserve the existing patch. For Tension audio checks add
+`--instrument tension --tail-seconds 24` to the Electric verifier.
+
+The Tension adapter uses the pinned StringStudio property vector in
+`ui/live-profiles/tension/factory-state.mjs` and the shared AAS encodings.
+The 108 direct Manual fields include On and the saved per-note pitch range.
+The ordinary-note path uses the separate constructor value of 48 at slot
+121. Slot 2 has no source or write. Signed modulation pairs, polyphony,
+filter mode, gate-dependent values and inverted proportional glide use
+grouped conversions. Native commands preserve the active sound. Disabled
+secondary settings, MPE behavior and full editor parity are unqualified.
+The four exposed panel controls remain the authored controls.
 
 ## Inventory And Bounds
 

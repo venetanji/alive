@@ -1,5 +1,4 @@
-import {randomUUID} from 'node:crypto';
-import {mkdir, rename, rm, writeFile} from 'node:fs/promises';
+import {mkdir, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
@@ -8,13 +7,11 @@ import {tensionProfile} from '../ui/live-profiles/tension/profile.mjs';
 
 async function writePrivate(path, value) {
   const directory = dirname(path);
-  const partial = join(directory, `.tension-${randomUUID()}.tmp`);
-  await mkdir(directory, {recursive: true, mode: 0o700});
+  // Bootstrap missing files only. A later factory import owns the full catalog.
   try {
-    await writeFile(partial, JSON.stringify(value) + '\n', {mode: 0o600, flag: 'wx'});
-    await rename(partial, path);
-  } finally {
-    await rm(partial, {force: true});
+    await writeFile(path, JSON.stringify(value) + '\n', {mode: 0o600, flag: 'wx'});
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
   }
 }
 
@@ -46,7 +43,7 @@ async function install() {
   };
   await writePrivate(preset, catalog);
   await writePrivate(instrument, patch);
-  console.log(`Installed Tension and its ${tensionAliveInitName} preset.`);
+  console.log('Initialized missing Tension files. Existing files were preserved.');
 }
 
 install().catch(error => { console.error(error.message); process.exitCode = 1; });
