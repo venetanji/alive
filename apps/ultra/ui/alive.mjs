@@ -599,7 +599,7 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
     $('chain').dataset.trackId=track.id;
     if(track.chain?.kind==='midi'&&!instrumentOf(track)){const load=make('button','','Load instrument...');load.setAttribute('aria-label','Load instrument');load.disabled=!!model.snapshot().state.playing;load.title=load.disabled?'Stop transport to load an instrument':'Choose a saved Ultra instrument';load.addEventListener('click',guard(()=>structural(null,'load')));$('chain').append(load);rootlessInstrumentButton=load;}
     devices.forEach((reference,index)=>{
-      const name=instanceName(reference,index),context=`${track.name} ${name}`,row=make('div','chain-device'),choose=make('button','chain-select',name),bypass=make('button','','Bypass'),actions=[];
+      const name=instanceName(reference,index),context=`${track.name} ${name}`,row=make('div','chain-device'),choose=make('button','chain-select',instanceView(reference.instanceId)?.manifest.name??name),bypass=make('button','','Bypass'),actions=[];
       row.dataset.instanceId=reference.instanceId;row.setAttribute('role','group');row.setAttribute('aria-label',context);
       const header=make('header','device-card-header'),tools=make('div','device-card-actions');
       choose.setAttribute('aria-label',`Select ${context}`);choose.addEventListener('pointerdown',()=>workspace.preserveFocused());choose.addEventListener('click',()=>{selectedInstance=reference.instanceId;parameterKey='';render();});
@@ -685,7 +685,14 @@ export function mountAlive({doc=globalThis.document,win=globalThis.window,invoke
   function buildParameters(instanceId){
     const device=instanceView(instanceId)?.manifest,panel=make('div','device-controls');
     if(device?.drumRack){
-      const surface=mountDrumRack({doc,rack:device.drumRack,audition});
+      const owner=generation();
+      const surface=mountDrumRack({doc,rack:device.drumRack,audition,
+        readMix:()=>model.document().tracks.map(instrumentOf).find(d=>d?.instanceId===instanceId)?.drumMix,
+        toggle:guard((note,solo)=>enqueue(async()=>{
+          if(generation()!==owner)throw Error('The Drum Rack session changed.');
+          await command('alive_drum_mix',{instanceId,note,solo});
+          await refresh();
+        }))});
       panel.append(surface.element);parameterViews.set(instanceId,{instanceId,panel,surface});
       return panel;
     }

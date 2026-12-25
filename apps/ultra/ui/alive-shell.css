@@ -1,7 +1,7 @@
 /* Chrome and workspace geometry have one owner; editors own their scroll. */
-body.alive-app{font-family:Arial,Helvetica,sans-serif;--toolbar-height:35px;--ui-control-height:22px;--ui-menu-bg:#303030;--ui-menu-border:#91918b}
+body.alive-app{font-family:Arial,Helvetica,sans-serif;--toolbar-height:32px;--ui-control-height:22px;--ui-menu-bg:#303030;--ui-menu-border:#91918b}
 body{min-height:0;height:100dvh}
-.document-bar{position:relative;z-index:10;display:flex;flex:none;align-items:center;gap:10px;height:27px;min-height:27px;padding:0 7px;background:#303030;border-bottom:1px solid #444;font-size:11px}
+.document-bar{position:relative;z-index:10;display:flex;flex:none;align-items:center;gap:10px;height:27px;min-height:27px;padding:0 7px;background:#303030;font-size:11px}
 .app-name{font-size:12px;font-weight:bold;color:var(--amber)}
 #session-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:10px}
 #dirty{flex:none;font-size:10px;color:var(--amber)}

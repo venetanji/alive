@@ -482,6 +482,15 @@ test('Drum Rack pads audition with Preview off and Add note chooses a mapped pit
     return native.invoke(name,args);
   }});
   await settle();
+  const map=page.find('Drum pad bank');
+  assert.equal(map.getAttribute('aria-valuenow'),'36');
+  await map.fire('keydown',{key:'End'});
+  assert.equal(map.getAttribute('aria-valuenow'),'112');
+  assert.equal(page.find('Play Hat (MIDI 42)'),undefined);
+  await page.find('Show selected pad').fire('click');
+  await page.find('Select Hat (MIDI 42)').fire('click');
+  assert.equal(page.find('Select Hat (MIDI 42)').getAttribute('aria-pressed'),'true');
+  assert.equal(calls.length,0);
   const pad=page.find('Play Hat (MIDI 42)');
   await pad.fire('pointerdown',{pointerId:1});await pad.fire('pointerup',{pointerId:1});
   assert.deepEqual(calls.map(c=>[c.action,c.pitch]),[['note',42],['release',undefined]]);

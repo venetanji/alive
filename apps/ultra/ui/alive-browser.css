@@ -55,17 +55,86 @@
 .device-card-header:has(.analog-preset-picker) .chain-select{flex:0 1 auto}
 .device-card-header:has(.analog-preset-picker) .device-card-actions{margin-left:auto}
 
-#device-detail .chain-device:has(.drum-rack-panel){width:min(100%,480px);min-width:200px}
-#device-detail .device-controls:has(.drum-rack-panel){padding:3px;overflow:hidden}
-.drum-rack-panel{display:flex;flex-direction:column;gap:3px;width:100%;height:100%;min-height:0}
-.drum-rack-tools{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:10px}
-.drum-rack-details{margin-left:auto}
-.drum-rack-dialog{max-width:min(90vw,440px);color:var(--text);background:var(--chrome);border:1px solid var(--line)}
+/* Devices have their own intrinsic size. The chain scrolls as a unit. */
+#device-detail .chain-device:has(:is(.drum-rack-panel,.alive-electric-panel,.alive-tension-panel)){
+  flex:none;align-self:flex-start;height:190px;border-radius:var(--panel-radius);
+  overflow:hidden;border:2px solid #6b6b6b;background:#565656;
+}
+#device-detail .chain-device.selected:has(:is(.drum-rack-panel,.alive-electric-panel,.alive-tension-panel)){border-color:#91aeb5}
+#device-detail .chain-device:has(.drum-rack-panel){width:274px;background:#999;border-color:#aaa}
+#device-detail .device-controls:has(.drum-rack-panel){display:block;padding:4px 5px 4px 3px;overflow:hidden}
+#device-detail .device-card-header{
+  flex:none;height:17px;gap:3px;padding:0 3px;border:0;background:#686868;color:#f7f7f7;
+}
+#device-detail .selected .device-card-header{background:#a4bec4;color:#182125}
+#device-detail .device-card-header .chain-select{
+  min-height:0;height:16px;padding:0 1px;font:bold 11px/14px var(--live-font);color:inherit;border:0;
+}
+#device-detail .device-card-header .device-power{width:14px;min-width:14px;min-height:0;height:15px;padding:0;opacity:1}
+#device-detail .device-power svg{width:17px;height:17px;margin:-1px}
+#device-detail .device-card-actions button{
+  width:13px;min-width:13px;height:13px;min-height:0;padding:1px;border-radius:50%;
+  background:transparent;border:1px solid currentColor;color:inherit;
+}
+#device-detail .device-card-actions button:hover:enabled{background:#ffffff52}
+#device-detail .device-card-actions button svg{width:9px;height:9px;stroke-width:2}
+#device-detail .analog-preset-picker>button{min-height:0;height:15px;font:10px/13px var(--live-font);padding:0 3px;background:#ffffff48;color:#15191d;border-color:#454545}
+#device-detail .chain-device:has(.drum-rack-panel) .device-card-header{background:#acacac;color:#151515}
+#device-detail .device-card-header .device-card-actions{margin-left:auto}
+#device-detail .chain-device:has(.drum-rack-panel) .device-power svg{width:19px;height:19px;margin:-2px}
+.drum-rack-panel{
+  display:flex;gap:3px;height:100%;font:10px/1 var(--live-font);user-select:none;
+  --pad-line:#494949;--pad-face:#dedede;--pad-ink:#171717;--pad-accent:#ffb52d;
+}
+.drum-rack-dialog{max-width:min(90vw,440px);color:var(--text);background:var(--chrome);border:1px solid var(--line);line-height:1.4}
 .drum-rack-dialog li{margin:4px 0}
-.drum-rack-pads{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(4,minmax(0,1fr));gap:3px}
-.drum-rack-pads .drum-pad,.drum-rack-empty{min-height:0;text-align:left;min-width:0;overflow:hidden;background:var(--chrome);border:1px solid var(--line)}
-.drum-rack-pads .drum-pad{display:flex;align-items:center;gap:4px;touch-action:none}
-.drum-pad small{color:var(--amber);font-variant-numeric:tabular-nums}
-.drum-pad span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.drum-rack-pads .drum-pad.sounding{background:var(--amber);color:#222}
-.drum-pad.sounding small{color:inherit}
+.drum-rail{display:flex;flex:none;align-items:center;flex-direction:column;width:16px;gap:4px}
+.drum-rack-panel .drum-rail button{
+  display:grid;place-items:center;width:13px;height:13px;min-height:0;padding:0;
+  background:#272727;color:#eaeaea;border:0;border-radius:50%;font:bold 10px/1 var(--live-font);
+}
+.drum-rail button:hover:enabled{outline:1px solid #ddd}
+.drum-rack-panel .drum-rail button[aria-pressed=true],.drum-rack-panel .drum-rail .pad-home{background:var(--pad-accent);color:#222}
+.drum-rail .pad-view::before{content:'';width:7px;height:7px;border:1px solid;border-radius:2px;box-shadow:inset 0 0 0 1px var(--pad-accent);background:currentColor}
+.drum-rail .pad-list::before{content:'';width:7px;height:1px;background:currentColor;box-shadow:0 -2px,0 2px}
+.drum-rack-panel .drum-rail .pad-home{margin-top:auto;border-radius:1px;border:1px solid var(--pad-line)}
+.drum-rail .pad-home::before,.pad-play::before{content:'';border:4px solid transparent;border-width:4px 0 4px 6px;border-left-color:currentColor}
+.drum-map{
+  position:relative;display:grid;flex:none;width:19px;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(32,1fr);
+  gap:1px;margin:1px 0;touch-action:none;cursor:ns-resize;
+}
+.drum-map span{background:#aaa}
+.drum-map .alternate{background:#838383}
+.drum-map .mapped{background:#444}
+.drum-window{position:absolute;left:-1px;right:-1px;height:12.5%;background:#ffffffa8;outline:1px solid #222;pointer-events:none}
+.drum-map:focus-visible{outline:1px solid var(--pad-accent)}
+.drum-rack-pads{
+  flex:1;min-width:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(4,minmax(0,1fr));gap:2px;
+}
+.drum-rack-pads .drum-pad,.drum-rack-empty{
+  min-width:0;overflow:hidden;background:#969696;border:1px solid var(--pad-line);border-radius:4px;
+}
+.drum-rack-empty{display:grid;place-items:center;color:#1d1d1d;border-color:#727272}
+.drum-rack-pads .drum-pad{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:minmax(0,1fr) 14px}
+.drum-rack-panel .drum-pad button{
+  min-width:0;min-height:0;margin:0;padding:0;border:0;border-radius:0;
+  background:transparent;color:var(--pad-ink);font:500 10px/10.5px var(--live-font);
+}
+.drum-rack-panel .drum-pad .pad-name{
+  grid-column:1/-1;align-self:stretch;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  overflow:hidden;white-space:normal;overflow-wrap:anywhere;padding:0 1px;
+  background:var(--pad-face);border-bottom:1px solid var(--pad-line);
+}
+.drum-rack-panel .drum-pad .pad-name[aria-pressed=true]{background:#bce7ff;color:#142329}
+.drum-rack-panel .drum-pad .pad-play{
+  display:grid;place-items:center;border-inline:1px solid var(--pad-line);color:#555;touch-action:none;
+}
+.drum-rack-panel .drum-pad.silent .pad-name{color:#343434;background:#aaa}
+.drum-rack-panel .drum-pad .pad-solo[aria-pressed=true]{background:#75b9ed;color:#111}
+.drum-rack-panel .drum-pad .pad-mute[aria-pressed=true],.drum-rack-panel .drum-pad.sounding .pad-play{background:var(--pad-accent);color:#222}
+.drum-rack-panel .drum-pad button:hover:enabled{filter:brightness(1.2);box-shadow:inset 0 0 0 1px #ffffff6b}
+.drum-rack-panel .drum-pad button:focus-visible{outline:1px solid #165079;outline-offset:-1px}
+.drum-rack-pads.list{display:flex;flex-direction:column;overflow:auto;scrollbar-width:thin}
+.drum-rack-pads.list .drum-pad{flex:none;grid-template-columns:32px 1fr repeat(3,20px);grid-template-rows:17px}
+.drum-rack-pads.list .pad-name{grid-column:auto;text-align:left;padding-left:4px;white-space:nowrap;border:0}
+.pad-pitch{display:grid;place-items:center}
